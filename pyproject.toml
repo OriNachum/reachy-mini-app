@@ -20,14 +20,11 @@ keywords = ["reachy-mini-app"]
 reachy_mini_app = "reachy_mini_app.main:ReachyMiniApp"
 
 [tool.setuptools]
-package-dir = { "" = "." }
-include-package-data = true
-
-[tool.setuptools.packages.find]
-where = ["."]
+packages = ["reachy_mini_app"]
+include-package-data = false
 
 [tool.setuptools.package-data]
-reachy_mini_app = ["**/*"] # Also include all non-.py files
+reachy_mini_app = ["static/*.html", "static/*.css", "static/*.js"]
 
 [project.urls]
 Repository = "https://github.com/OriNachum/reachy-mini-app"
