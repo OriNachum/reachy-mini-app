@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=77.0"]
+build-backend = "setuptools.build_meta"
+
+
+[project]
+name = "reachy_mini_app"
+version = "0.1.0"
+description = "A starter Python app for Reachy Mini."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+dependencies = [
+    "reachy-mini>=1.16,<2",
+]
+keywords = ["reachy-mini-app"]
+
+[project.entry-points."reachy_mini_apps"]
+reachy_mini_app = "reachy_mini_app.main:ReachyMiniApp"
+
+[tool.setuptools]
+package-dir = { "" = "." }
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["."]
+
+[tool.setuptools.package-data]
+reachy_mini_app = ["**/*"] # Also include all non-.py files
+
+[project.urls]
+Repository = "https://github.com/OriNachum/reachy-mini-app"
+
+[dependency-groups]
+dev = ["bandit[toml]", "black", "flake8", "isort"]
+
+[tool.black]
+line-length = 100
+target-version = ["py312"]
+
+[tool.isort]
+profile = "black"
+line_length = 100
+known_first_party = ["reachy_mini_app"]

@@ -1,0 +1,74 @@
+import threading
+import time
+
+import numpy as np
+from pydantic import BaseModel
+from reachy_mini import ReachyMini, ReachyMiniApp
+from reachy_mini.utils import create_head_pose
+
+
+class ReachyMiniApp(ReachyMiniApp):
+    # Optional: URL to a custom configuration page for the app.
+    # Keep the host 0.0.0.0: with localhost the page only opens on the robot itself.
+    custom_app_url: str | None = "http://0.0.0.0:8042"
+    # Optional: specify a media backend ("gstreamer", "gstreamer_no_video", "default", etc.)
+    # On Wireless, use gstreamer_no_video when the app does not need video streaming.
+    request_media_backend: str | None = None
+
+    def run(self, reachy_mini: ReachyMini, stop_event: threading.Event) -> None:
+        t0 = time.time()
+
+        antennas_enabled = True
+        sound_play_requested = False
+
+        # The web server starts before run(), so the page in static/ can load
+        # before these routes exist. If it calls them on load, it should retry.
+        class AntennaState(BaseModel):
+            enabled: bool
+
+        @self.settings_app.post("/antennas")
+        def update_antennas_state(state: AntennaState):
+            nonlocal antennas_enabled
+            antennas_enabled = state.enabled
+            return {"antennas_enabled": antennas_enabled}
+
+        @self.settings_app.post("/play_sound")
+        def request_sound_play():
+            nonlocal sound_play_requested
+            sound_play_requested = True
+
+        # Main control loop
+        while not stop_event.is_set():
+            t = time.time() - t0
+
+            yaw_deg = 30.0 * np.sin(2.0 * np.pi * 0.2 * t)
+            head_pose = create_head_pose(yaw=yaw_deg, degrees=True)
+
+            if antennas_enabled:
+                amp_deg = 25.0
+                a = amp_deg * np.sin(2.0 * np.pi * 0.5 * t)
+                antennas_deg = np.array([a, -a])
+            else:
+                antennas_deg = np.array([0.0, 0.0])
+
+            if sound_play_requested:
+                print("Playing sound...")
+                reachy_mini.media.play_sound("wake_up.wav")
+                sound_play_requested = False
+
+            antennas_rad = np.deg2rad(antennas_deg)
+
+            reachy_mini.set_target(
+                head=head_pose,
+                antennas=antennas_rad,
+            )
+
+            time.sleep(0.02)
+
+
+if __name__ == "__main__":
+    app = ReachyMiniApp()
+    try:
+        app.wrapped_run()
+    except KeyboardInterrupt:
+        app.stop()
