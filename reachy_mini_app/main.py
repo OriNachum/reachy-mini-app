@@ -95,6 +95,12 @@ class ReachyMiniApp(ReachyMiniApp):
         phase1_cfg = resolve_phase1_config()
         pipeline = register_phase1_routes(self.settings_app, phase1_cfg)
 
+        # Enable motors BEFORE commanding targets: enable_motors() pins all
+        # targets to the present pose and flips torque on (reachy_mini.py:631),
+        # so set_target afterwards drives the robot. Without this the loop's
+        # set_target never moves it (motor_control_mode stays "disabled").
+        reachy_mini.enable_motors()
+
         # Main control loop
         while not stop_event.is_set():
             t = time.time() - t0
