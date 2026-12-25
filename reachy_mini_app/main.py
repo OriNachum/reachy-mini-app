@@ -1,3 +1,4 @@
+import os
 import threading
 import time
 
@@ -69,6 +70,12 @@ class ReachyMiniApp(ReachyMiniApp):
 if __name__ == "__main__":
     app = ReachyMiniApp()
     try:
-        app.wrapped_run()
+        # If REACHY_APP_HOST is set, pin the app to a remote daemon host;
+        # otherwise leave the SDK default behavior untouched (on-robot use).
+        host = os.environ.get("REACHY_APP_HOST")
+        if host:
+            app.wrapped_run(host=host)
+        else:
+            app.wrapped_run()
     except KeyboardInterrupt:
         app.stop()
