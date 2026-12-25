@@ -1,0 +1,157 @@
+# Phase 1 — Integrate (plan of record)
+
+Companion to [`jetson-thor-socialvla.md`](jetson-thor-socialvla.md) §9 Phase 1 and [`phase0-validation.md`](phase0-validation.md). Stack: main ← PR #2 (plan, merged) ← PR #3 (Phase 0) ← **this PR**.
+
+**Status (2026-12-25): proposal — D2 decided.** D2 was decided by the operator on 2026-12-25 (runtime lives in `reachy-mini-app`); D1, D3–D6 remain up for review in this PR. This PR contains no code — it is the plan of record Phase 1 will be built against.
+
+## 1. Summary
+
+Phase 1 makes the robot *talk and decide* — and nothing else. Four integrations and two pieces of machinery:
+
+1. **Speech through lobes Realtime** — the backend already runs healthy on Thor (`lobes-realtime:thor`, measured in Phase 0). What is missing is the robot-side runtime wiring.
+2. **Nemotron 3.5 Decision wired to the behavior engine** through the intent spool — restart the container that exited on Thor, calibrate on Thor, and close OQ-2 by measurement. The runtime itself grows inside this repo's scaffold (D2, decided).
+3. **NFC hat configuration** — hat → config (instructions, voice, adapters, permissions); permissions only ever narrow.
+4. **The OQ-7 seam built** — the spool transport that lets a Thor-hosted proposer reach a robot-side spool. The architectural keystone.
+5. **Machinery:** minimal OTA (sign + version + rollback, demonstrated on one test artifact) and the jev-factory verifier eval suite (the pattern — its first model is untrained).
+
+**What Phase 1 does NOT ship:** learned movement on hardware. The decider's output is *proposals* that flow through the spool and are validated by the deterministic engine — the CM4 backend's joint/velocity limits remain the final validator. A learned policy touches motors only after Phase 4's shadow gate. That gate is the plan's safety design working as intended, not a limitation of this phase.
+
+## 2. Inputs from Phase 0 (measured, not assumed)
+
+| Phase 0 finding | Phase 1 consequence |
+|---|---|
+| Engine host is the CM4 (control loop measured inside its daemon) | Spool/runtime placement is bounded; the CM4 is the final validator |
+| Control loop measured ~45.05 Hz mean vs 50 Hz nominal | Every latency budget computes against the measured rate |
+| Daemon lives on the CM4's WiFi (.162); the USB tether to `core` carries no data (power/console only) | §3's "tethered-first localhost" needs an amendment → D1 |
+| Media half healthy at probe time (`:8000` + `:8443` both answer) | The wireless path is viable after pin + health checks (D1) |
+| `model-gear-decider-general` **Exited (0) 7 weeks ago** on Thor | T8 is restart + calibrate + measure, not build-from-zero |
+| Thor lobes realtime healthy; the gateway requires a Bearer key | The speech backend exists; secret handling is a task (T6) |
+| `backend_status.ready=false`, `last_alive=null` | T4 establishes what `ready` requires |
+| Mic routing unresolved (the XVF3800 on `core`'s USB) | D6's mic source is conditional on the operator's answer |
+| **Unit went offline 2026-12-25 ~05:00 UTC** — last seen 5 m before the check; ping / ARP / `:8443` / Tailscale all dead, ~5.5 h after the successful probe | T2: unit power/reachability policy is a task before any deploy work |
+
+## 3. Decisions (this PR)
+
+### D1 — Transport: LAN with `wireless pin` + daemon HTTP
+
+The measured topology overrides §3's same-box assumption: the daemon lives on the CM4's WiFi; the USB tether carries no data. Phase 1's control path is the LAN: `wireless pin` the unit's address to a stable alias, drive the daemon over HTTP (`REACHY_BASE_URL`), and re-run the media-health checks (`:8443` + `media_released`) before every integration session. Both halves were healthy at probe time; the offline event above makes the health check a standing precondition, not a one-time gate.
+
+Proposed §3 amendment (one sentence): *"Phase 0 measurement amended this section: the daemon lives on the CM4's WiFi and the USB tether is power/console-only; Phase 1's control path is the LAN with `wireless pin` plus per-session media-health checks."*
+
+### D2 — Architecture: the runtime lives in reachy-mini-app (decided 2026-12-25)
+
+Phase 1 must explicitly choose (plan §9) where the runtime lives: extend `agent embody`, attach a separate decider process, or run both. **Decision (operator, 2026-12-25): the runtime lives in this repo — `reachy-mini-app`, built on the `ReachyMiniApp` scaffold** (entry point `reachy_mini_app.main:ReachyMiniApp`, controls page on `:8042`), running on the Pollen Robotics Reachy Mini platform. Rationale: the app base is the documented on-robot application — others can understand and pick it up; Phase 1 extends it rather than forking or replacing it. The CLI's `agent` seams (`attach`/`embody`) stay the reference pattern — the loop is AI-agnostic and a mind attaches externally — but the Phase 1 runtime ships inside reachy-mini-app. The decider attaches later as a *proposer* to the spool, not as a second media owner; one SDK media owner at a time stays the conservative rule.
+
+### D3 — Speech path
+
+Runtime → Thor gateway `/v1/realtime` via the documented split-deployment override (`REACHY_REALTIME_URL` as a `ws(s)://` URL), Bearer key via `REACHY_REALTIME_API_KEY`. The voice-out path to the robot's speaker is **a path to establish** (T7): whether the daemon exposes a speaker endpoint or the audio lives unit-side is decided by measurement, not assumption. Known gap carried: lobes' English voice is text-only today; a voice decision is needed before T7 ships voice.
+
+### D4 — Decider on Thor
+
+Restart `model-gear-decider-general`; smoke `POST /v1/systemone` (the documented serving path); calibrate **on Thor** — a Clef NVFP4 build is recorded mis-calibrated on AGX Thor, so calibration is measured, not assumed; measure the event-driven latency budget. **Exit: OQ-2 closed by measurement.**
+
+### D5 — Spool seam (builds OQ-7)
+
+The spool is documented local-only ("none (feeds + spool)"); Phase 1 builds the transport. **Proposal: ssh-mounted dir for bring-up** (fastest, no daemon code change, a documented option), with the **daemon HTTP extension as the hardening target** (a CM4 change, deferred until after exit) and the **forwarded socket rejected** (most moving parts for the same guarantee). The final mechanism is settled in T9 with invariant tests. Invariants that do not move with the mechanism: the spool is proposer-only; the CM4 backend limits remain the final validator; a proposal that fails validation is escalated/abstained, never executed.
+
+### D6 — Runtime placement: core bring-up first, then a unit-deploy slice
+
+- **Placement A (core, no unit code deploy):** the runtime (this repo's `ReachyMiniApp` scaffold) runs on `core` with `REACHY_BASE_URL` → `http://192.168.1.162:8000` — the documented dev-box pattern. It proves the seam + speech-loop logic without touching the unit. The mic source is conditional on the operator's routing answer; if `core`'s XVF3800 is not the robot's array, Placement A hears through `core`'s mic (a bring-up acoustics caveat, recorded).
+- **Placement B (unit deploy, native audio):** the runtime runs on the CM4 — native mic + speaker. This is the "deploy onto the Reachy Mini unit" slice; it is gated on T1 (operator access), T2 (reachability policy) and T11 (OTA machinery for delivery).
+
+Sequence: A then B. A de-risks the logic; B makes the robot hear and speak natively.
+
+## 4. Before / after
+
+| Layer | Before (measured today) | After (Phase 1 exit) |
+|---|---|---|
+| Speech | Runtime exists; mic streams to lobes `/v1/realtime` in principle; no sustained two-way conversation | Robot talks and listens through lobes realtime via Thor (native audio via Placement B) |
+| Decision | Decider container exited 7 weeks; no wiring | Decider serves on Thor (`/v1/systemone`), calibrated + latency-measured (OQ-2 closed), proposes intents |
+| Seam | Spool local-only, "none (feeds + spool)" | Transport built + invariant-tested (OQ-7 resolved); proposer-only; CM4 limits final |
+| Hats | NFC hats documented; config-loading mechanism unbuilt | Hat swap changes the active config (instructions, voice, adapters, permissions); permissions only narrow |
+| Delivery | No OTA machinery (a plan requirement only) | Sign + version + rollback demonstrated on one test artifact |
+| Verifier | jev-factory pattern documented; first model untrained | Eval suite runs against the decider; gates calibrated (propose / explain / escalate / abstain) |
+| Unit access | No SSH key installed; factory password unchanged; unit went offline during planning | Key installed, password changed (operator), reachability policy established |
+
+## 5. Architecture
+
+```mermaid
+flowchart LR
+  subgraph CM4["Reachy Mini CM4 (.162) — stays daemon-only in Placement A"]
+    D["daemon v1.9.0<br>:8000 HTTP · :8443 media"]
+    B["50 Hz backend<br>measured ~45 Hz · limits = final validator"]
+    M["motors · speaker · mic array"]
+    D --- B --- M
+  end
+  subgraph CORE["core (.140) — Placement A"]
+    R["reachy-mini-app runtime<br>spool + validation bridge<br>REACHY_BASE_URL → .162"]
+    MIC["mic source (routing answer pending)"]
+  end
+  subgraph THOR["thor (.146)"]
+    G["lobes gateway (Bearer key)"]
+    RT["realtime — healthy"]
+    DEC["decider /v1/systemone<br>restart + calibrate (D4)"]
+  end
+  MIC --> R
+  R -- "ws /v1/realtime (D3)" --> G
+  G --> RT
+  DEC -- "proposals via ssh-mount (D5)" --> R
+  R -- "daemon HTTP commands" --> D
+```
+
+Proposal path: decider (Thor) → spool (core, ssh-mount) → runtime validates → daemon HTTP → CM4. Out-of-bounds rejection is tested in T9; no learned policy touches motors in this phase. Voice-out to the robot's speaker (T7) and Placement B's native audio close the loop on the hardware side.
+
+## 6. Workstreams and tasks
+
+**WS1 — Access & readiness**
+
+- **T1** *(operator, interactive)*: install the SSH key on the CM4 + change the `pollen` factory password — `wireless find` → `ssh` → `passwd` → `authorize`, in the guide's order. Gates Placement B.
+- **T2**: unit power/reachability policy. The offline event (2026-12-25 ~05:00 UTC) is recorded; establish the sleep/power behaviour so the unit is reliably reachable for integration. *Acceptance:* the unit stays reachable across an integration session; the policy is written down.
+- **T3**: `wireless pin` + per-session media-health checks (D1). *Acceptance:* a stable alias resolves; `:8000` + `:8443` + `media_released` are checked before sessions.
+- **T4**: backend-ready state. *Acceptance:* what `ready` requires is documented; the idle engine posture is decided.
+
+**WS2 — Speech**
+
+- **T5**: §3 amendment + plan sync (docs only).
+- **T6**: speech bring-up on `core` (Placement A). *Acceptance:* a scripted utterance earns a lobes-synthesised reply through Thor's realtime; latency is logged against the 45 Hz budget.
+- **T7**: voice-out to the robot's speaker (mechanism to establish; the unit-side slice is gated on T1). *Acceptance:* the robot's speaker produces lobes-synthesised voice; the voice decision is made (English gap).
+
+**WS3 — Decision + seam**
+
+- **T8**: decider restart + calibration on Thor (D4). *Acceptance:* `/v1/systemone` smoke passes; calibration is measured on Thor; the latency budget is recorded → **OQ-2 closed**.
+- **T9**: spool seam build + invariant tests (D5). *Acceptance:* a proposal flows decider → spool → runtime → daemon HTTP; an out-of-bounds proposal is rejected in test; the proposer-only invariant holds; the mechanism is documented (ssh-mount bring-up, HTTP-extension target) → **OQ-7 resolved**.
+
+**WS4 — Hats**
+
+- **T10**: NFC hat config mechanism. *Acceptance:* a hat swap changes the active config; permissions only narrow; hat-selected adapters/voices resolve by name.
+
+**WS5 — Machinery**
+
+- **T11**: minimal OTA (sign + version + rollback). *Acceptance:* one test artifact is signed, delivered, and rolled back.
+- **T12**: verifier eval suite (jev-factory pattern). *Acceptance:* the suite runs against the decider; gates are calibrated; the first model remains honestly untrained.
+
+## 7. Exit criteria
+
+From the plan (§9): the robot talks through lobes realtime; the decision model proposes intents through the spool; swapping a hat changes the active configuration.
+
+Phase 0 additions: OQ-2 closed by measurement on Thor; the OQ-7 seam built + invariant-tested; OTA machinery demonstrated; the unit reachability policy established (T2).
+
+## 8. Risks and carried open items
+
+- Mic routing (operator item) decides Placement A's mic source; if `core`'s array is not the robot's, A's audio is bring-up-grade only.
+- Bearer-key distribution is secret handling, not a config afterthought.
+- English voice is text-only today → the voice decision gates T7's voice.
+- All latency math uses the measured ~45 Hz, not the 50 Hz nominal.
+- Single media owner: the speech session + decider contention rule must be explicit (T9).
+- sshfs fragility is real → the HTTP-extension migration is the hardening target (D5).
+- jev-factory's first model is untrained → T12 builds the pattern, not a finished verifier.
+- The unit went offline during planning → T2 precedes any deploy work; T1's access flow assumes a reachable unit.
+- `wireless find` could not see the unit only because it was offline — the probe path itself is sound (the raw `/api/daemon/status` succeeded at probe time).
+
+## 9. References
+
+- [`phase0-validation.md`](phase0-validation.md) — every measured input above.
+- [`jetson-thor-socialvla.md`](jetson-thor-socialvla.md) §3 (transport), §9 (phases), §10 (open questions).
+- `reachy-mini-cli/docs/operating-reachy.md` — wireless flow, env table (`REACHY_BASE_URL`, `REACHY_REALTIME_URL`, `REACHY_REALTIME_API_KEY`, `REACHY_TTS_URL`), single-owner rule, sleep/state modes.
+- `lobes-cli/docs/decider.md` — `/v1/systemone`, the checkpoints, the Clef NVFP4 mis-calibration record.
+- `reachy-mini-cli/reachy/discover/probe.py` — the discovery probe (never raises; 1.0 s default timeout).
