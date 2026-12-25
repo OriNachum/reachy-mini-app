@@ -69,6 +69,8 @@ Division of labor, stated plainly:
 
 **Transport: tethered first, wireless after.** Bring-up and data collection run tethered: the daemon speaks plain HTTP (`--transport http`, `REACHY_BASE_URL`, default `http://localhost:8000`), so an app and daemon on one box — the robot's CM4 or a wired dev machine — get a deterministic, Wi-Fi-independent control path, and the USB mic array is on-box. Wireless comes after Phase 2 has proven the media budget: `reachy-mini-cli wireless find/list/pin/ssh` discovers the robot on the LAN, remembers it by `hardware_id`, and pins a stable `/etc/hosts` alias; the app then points `REACHY_BASE_URL` at the pinned name. Two documented caveats travel with wireless: the daemon's media half can fail to start (`:8443` refusing while HTTP answers), and connecting to the daemon's `/ws/sdk` with a media profile releases the daemon's media hardware — one media owner at a time.
 
+**Amendment (2026-12-25 — D1 approved):** Phase 0 measurement amended this section: the daemon lives on the CM4's WiFi and the USB tether carries no data (power/console only); Phase 1's control path is the LAN with `wireless pin` plus per-session media-health checks. Tethered-first remains the default for on-box development.
+
 ## 4. Model strategy
 
 | Role | Model | Host | Notes |
@@ -210,6 +212,7 @@ Resolve OQ-1…OQ-9 (§10): LAN topology, Thor's current deployment, the Nemotro
 - Connect Nemotron 3.5 Decision to the behavior engine through `agent attach` / the intent spool, and build the decision-model verifier's eval suite (jev-factory) alongside it.
 - Implement NFC-driven configuration (hat → config: instructions, voice, adapters, permissions).
 *Exit:* robot talks through lobes realtime; the decision model proposes intents through the spool; swapping a hat changes the active configuration.
+*Status (2026-12-25): approved (operator) — D1–D6 settled; the plan of record is [`phase1-integrate.md`](phase1-integrate.md) (PR #4), execution stacked beneath it. The §3 amendment above landed with the approval (T5).*
 
 **Phase 2 — Collect data.**
 Extend recording in the style of Pollen Robotics' Marionette teleop app (the HF Space referenced in the vendored SDK — not yet defined anywhere in this repo) with synchronized camera frames, language context, robot state and actions. Record the motor-acoustics dataset (motion-synced mic + joint states + speaker) for the denoiser (§5). Settle the action representation (§5) and log demonstrations in LeRobot format.
