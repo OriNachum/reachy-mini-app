@@ -1,0 +1,190 @@
+"""Tests for the phase-1 session flow (B6a).
+
+Mocks only: no network, no daemon, no state-changing calls. Every injectable
+of SessionFlow is a plain callable; these tests replace them with
+recording stubs.
+"""
+import unittest
+from unittest import mock
+
+from reachy_mini_app.phase1.session import SessionFlow, SessionFlowError
+
+
+class RecordingFactory:
+    """Records calls and kwargs; returns a fake app or raises on demand."""
+
+    def __init__(self, exc=None):
+        self.calls = []
+        self.exc = exc
+
+    def __call__(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.exc is not None:
+            raise self.exc
+        return mock.Mock(name="fake_app")
+
+
+class GateFailureTest(unittest.TestCase):
+    def test_abort_before_construction_and_no_state_calls(self):
+        state_reader = mock.Mock(return_value={"media_released": True})
+        acquire = mock.Mock(return_value=True)
+        factory = RecordingFactory()
+        flow = SessionFlow(
+            host="robot.local",
+            gate_runner=lambda url: False,
+            state_reader=state_reader,
+            acquire=acquire,
+            release=mock.Mock(return_value=True),
+            app_factory=factory,
+        )
+        with self.assertRaises(SessionFlowError):
+            flow.prepare()
+        state_reader.assert_not_called()
+        acquire.assert_not_called()
+        self.assertEqual(factory.calls, [])
+        self.assertEqual(flow.decision.action, "abort")
+
+
+class RestingStateTest(unittest.TestCase):
+    def test_resting_state_acquires_once_then_records_decision(self):
+        acquire = mock.Mock(return_value=True)
+        flow = SessionFlow(
+            host="robot.local",
+            gate_runner=lambda url: True,
+            state_reader=lambda url: {"media_released": True},
+            acquire=acquire,
+            release=mock.Mock(return_value=True),
+        )
+        decision = flow.prepare()
+        acquire.assert_called_once()
+        self.assertTrue(flow.acquired)
+        self.assertEqual(decision.action, "acquire_then_construct")
+        self.assertEqual(decision.media_backend, "webrtc")
+        self.assertEqual(decision.host, "robot.local")
+
+    def test_acquire_failure_aborts_with_named_error(self):
+        release = mock.Mock(return_value=True)
+        flow = SessionFlow(
+            host="robot.local",
+            gate_runner=lambda url: True,
+            state_reader=lambda url: {"media_released": True},
+            acquire=lambda url: False,
+            release=release,
+        )
+        with self.assertRaises(SessionFlowError) as ctx:
+            flow.prepare()
+        self.assertIn("acquire failed", str(ctx.exception))
+        self.assertFalse(flow.acquired)
+        flow.shutdown()
+        release.assert_not_called()
+
+
+class MediaUpTest(unittest.TestCase):
+    def test_media_up_constructs_direct_without_state_changes(self):
+        acquire = mock.Mock(return_value=True)
+        release = mock.Mock(return_value=True)
+        flow = SessionFlow(
+            host="robot.local",
+            gate_runner=lambda url: True,
+            state_reader=lambda url: {"media_released": False},
+            acquire=acquire,
+            release=release,
+        )
+        decision = flow.prepare()
+        acquire.assert_not_called()
+        self.assertFalse(flow.acquired)
+        self.assertEqual(decision.action, "construct_direct")
+        flow.shutdown()
+        release.assert_not_called()
+
+
+class ShutdownReleaseTest(unittest.TestCase):
+    def test_release_exactly_once_only_if_acquired(self):
+        release = mock.Mock(return_value=True)
+        flow = SessionFlow(
+            host="robot.local",
+            gate_runner=lambda url: True,
+            state_reader=lambda url: {"media_released": True},
+            acquire=lambda url: True,
+            release=release,
+        )
+        flow.prepare()
+        flow.shutdown()
+        flow.shutdown()
+        release.assert_called_once()
+        self.assertTrue(flow.released)
+
+    def test_no_release_when_not_acquired(self):
+        release = mock.Mock(return_value=True)
+        flow = SessionFlow(
+            host="robot.local",
+            gate_runner=lambda url: True,
+            state_reader=lambda url: {"media_released": False},
+            acquire=mock.Mock(return_value=True),
+            release=release,
+        )
+        flow.prepare()
+        flow.shutdown()
+        flow.shutdown()
+        release.assert_not_called()
+
+
+class ConstructionTest(unittest.TestCase):
+    def test_construction_failure_is_named_and_not_retried(self):
+        factory = RecordingFactory(exc=ConnectionRefusedError("refused"))
+        flow = SessionFlow(
+            host="robot.local",
+            gate_runner=lambda url: True,
+            state_reader=lambda url: {"media_released": True},
+            acquire=lambda url: True,
+            release=mock.Mock(return_value=True),
+            app_factory=factory,
+        )
+        flow.prepare()
+        with self.assertRaises(SessionFlowError) as ctx:
+            flow.launch()
+        self.assertIn("ConnectionRefusedError", str(ctx.exception))
+        self.assertIn("no retry", str(ctx.exception))
+        self.assertEqual(len(factory.calls), 1)
+
+    def test_factory_receives_explicit_backend_and_host_pin(self):
+        factory = RecordingFactory()
+        flow = SessionFlow(
+            host="robot.local",
+            media_backend="webrtc",
+            gate_runner=lambda url: True,
+            state_reader=lambda url: {"media_released": True},
+            acquire=lambda url: True,
+            release=mock.Mock(return_value=True),
+            app_factory=factory,
+        )
+        flow.prepare()
+        flow.launch()
+        self.assertEqual(
+            factory.calls, [{"media_backend": "webrtc", "host": "robot.local"}]
+        )
+
+    def test_launch_before_prepare_raises(self):
+        flow = SessionFlow(
+            host="robot.local",
+            app_factory=RecordingFactory(),
+        )
+        with self.assertRaises(SessionFlowError):
+            flow.launch()
+
+
+class DefaultsTest(unittest.TestCase):
+    def test_default_backend_is_webrtc_and_gate_script_exists(self):
+        from pathlib import Path
+
+        from reachy_mini_app.phase1.session import (
+            DEFAULT_GATE_SCRIPT,
+            DEFAULT_MEDIA_BACKEND,
+        )
+
+        self.assertEqual(DEFAULT_MEDIA_BACKEND, "webrtc")
+        self.assertTrue(Path(DEFAULT_GATE_SCRIPT).is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

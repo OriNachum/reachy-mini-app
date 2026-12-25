@@ -1,4 +1,5 @@
 import os
+import sys
 import threading
 import time
 
@@ -9,6 +10,7 @@ from reachy_mini.utils import create_head_pose
 
 from reachy_mini_app.phase1.config import resolve as resolve_phase1_config
 from reachy_mini_app.phase1.pipeline import SpoolPipeline
+from reachy_mini_app.phase1.session import SessionFlow, SessionFlowError
 
 
 def register_phase1_routes(settings_app, cfg, pipeline_factory=None):
@@ -133,7 +135,23 @@ if __name__ == "__main__":
         # otherwise leave the SDK default behavior untouched (on-robot use).
         host = os.environ.get("REACHY_APP_HOST")
         if host:
-            app.wrapped_run(host=host)
+            # Phase-1 session flow (B6a): run the T3 health gate, read daemon
+            # state, acquire media if the unit is at rest (bounded to one
+            # call), then construct with the decided explicit media backend +
+            # host pin. Release on shutdown happens exactly once, and only if
+            # this session acquired. Without the pin the path below is the
+            # unchanged SDK default.
+            flow = SessionFlow(host=host)
+            try:
+                flow.prepare()
+            except SessionFlowError as exc:
+                print(f"phase1 session aborted: {exc}")
+                sys.exit(1)
+            app.media_backend = flow.media_backend
+            try:
+                app.wrapped_run(host=host)
+            finally:
+                flow.shutdown()
         else:
             app.wrapped_run()
     except KeyboardInterrupt:
