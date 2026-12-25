@@ -155,3 +155,12 @@ Phase 0 additions: OQ-2 closed by measurement on Thor; the OQ-7 seam built + inv
 - `reachy-mini-cli/docs/operating-reachy.md` — wireless flow, env table (`REACHY_BASE_URL`, `REACHY_REALTIME_URL`, `REACHY_REALTIME_API_KEY`, `REACHY_TTS_URL`), single-owner rule, sleep/state modes.
 - `lobes-cli/docs/decider.md` — `/v1/systemone`, the checkpoints, the Clef NVFP4 mis-calibration record.
 - `reachy-mini-cli/reachy/discover/probe.py` — the discovery probe (never raises; 1.0 s default timeout).
+
+## 10. Status updates (execution log)
+
+Append-only. Every entry: date, task id, what changed, evidence.
+
+- **2026-12-25 — D1, D3–D6 approved (operator).** D2 decided the same day (runtime lives in reachy-mini-app). Execution starts; the §3 amendment landed with the approval (T5) in [`jetson-thor-socialvla.md`](jetson-thor-socialvla.md).
+- **2026-12-25 — T1 live.** SSH key installed + alias pinned (`reachy`, `reachy-mini` in the managed `/etc/hosts` block); passwordless `ssh reachy` → `pollen@reachy-mini` verified by BatchMode probe. Factory-password change: operator-reported, not independently verified (credentials are not probed).
+- **2026-12-25 — T2 partial (policy draft).** Unit rebooted by operator after the offline event; post-boot health verified: daemon v1.9.0 running, control loop ~43–45 Hz, `:8443` OPEN, `media_released=false` (pipeline up). Draft policy: the unit may go dark (the 2026-12-25 offline event's cause is unconfirmed — sleep/power or WiFi drop); every integration session starts with `scripts/unit_health.py`; a dark unit needs an operator power check; the daemon self-recovers on cold boot unattended (observed once — not yet a pattern).
+- **2026-12-25 — T3 built.** `scripts/unit_health.py` — the per-session media-health check (`:8000` + `:8443` + `media_released`), exit 0 healthy / 1 unhealthy. Semantics encoded from the daemon source: `media_released=true` is the ordinary resting state (pipeline stopped, hardware free for direct access); `false` = pipeline up; the documented failure mode (`:8443` refusing while the pipeline should be up) fails the gate. Verified live against the unit.
