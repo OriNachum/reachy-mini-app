@@ -7,6 +7,54 @@ from pydantic import BaseModel
 from reachy_mini import ReachyMini, ReachyMiniApp
 from reachy_mini.utils import create_head_pose
 
+from reachy_mini_app.phase1.config import resolve as resolve_phase1_config
+from reachy_mini_app.phase1.pipeline import SpoolPipeline
+
+
+def register_phase1_routes(settings_app, cfg, pipeline_factory=None):
+    """Wire the phase1 spool pipeline onto the settings app (B5).
+
+    If cfg.spool_dir is set: build a SpoolPipeline, start its watcher
+    thread (the 20 ms control tick stays socket-free), and register
+    GET /phase1/status + POST /phase1/mute. If not configured: the same
+    routes answer {"phase1": "not configured"} and NO threads start.
+    Returns the started pipeline, or None when unconfigured.
+
+    ``pipeline_factory`` defaults to SpoolPipeline and exists so tests can
+    inject a thread-free pipeline; production always uses the default.
+    """
+    factory = pipeline_factory if pipeline_factory is not None else SpoolPipeline
+    if cfg.spool_dir:
+        pipeline = factory(cfg)
+        pipeline.start()
+
+        class MuteState(BaseModel):
+            muted: bool = True
+
+        @settings_app.get("/phase1/status")
+        def phase1_status():
+            return pipeline.state()
+
+        @settings_app.post("/phase1/mute")
+        def phase1_mute(state: MuteState):
+            if state.muted:
+                pipeline.mute()
+            else:
+                pipeline.unmute()
+            return {"phase1_muted": pipeline.muted}
+
+        return pipeline
+
+    @settings_app.get("/phase1/status")
+    def phase1_status_unconfigured():
+        return {"phase1": "not configured"}
+
+    @settings_app.post("/phase1/mute")
+    def phase1_mute_unconfigured():
+        return {"phase1": "not configured"}
+
+    return None
+
 
 class ReachyMiniApp(ReachyMiniApp):
     # Optional: URL to a custom configuration page for the app.
@@ -38,6 +86,13 @@ class ReachyMiniApp(ReachyMiniApp):
             nonlocal sound_play_requested
             sound_play_requested = True
 
+        # Phase-1 spool pipeline (B5): wired after the existing routes; the
+        # web server already started before run(), so pages retry these
+        # routes on load. When PHASE1_SPOOL_DIR is unset the routes answer
+        # {"phase1": "not configured"} and no threads start.
+        phase1_cfg = resolve_phase1_config()
+        pipeline = register_phase1_routes(self.settings_app, phase1_cfg)
+
         # Main control loop
         while not stop_event.is_set():
             t = time.time() - t0
@@ -65,6 +120,10 @@ class ReachyMiniApp(ReachyMiniApp):
             )
 
             time.sleep(0.02)
+
+        # Stop the phase1 watcher on shutdown; the tick itself is unchanged.
+        if pipeline is not None:
+            pipeline.stop()
 
 
 if __name__ == "__main__":
