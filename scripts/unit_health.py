@@ -59,6 +59,10 @@ if status.get("no_media"):
 if not status.get("camera_specs_name"):
     unhealthy("camera_specs_name unset — the media server never initialized")
 
+_backend = status.get("backend_status", {})
+if _backend.get("error"):
+    unhealthy(f"backend_status.error set: {_backend['error']!r}")
+
 released = status.get("media_released")
 media_open = False
 try:
@@ -77,11 +81,10 @@ else:
         "— the media half never started (the documented failure mode)"
     )
 
-loop = status.get("backend_status", {}).get("control_loop_stats", {}).get(
-    "mean_control_loop_frequency"
-)
+loop = _backend.get("control_loop_stats", {}).get("mean_control_loop_frequency")
 loop_str = f"~{loop:.1f} Hz" if isinstance(loop, (int, float)) else "n/a"
 print(
     f"HEALTHY: daemon v{status.get('version')} | state running | loop {loop_str} | "
+    f"ready={_backend.get('ready')} (false-at-rest is the observed resting state — T4) | "
     f":{MEDIA_PORT} {'open' if media_open else 'refused (at rest)'} | {posture}"
 )
