@@ -49,7 +49,7 @@ from typing import Callable
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_GATE_SCRIPT = REPO_ROOT / "scripts" / "unit_health.py"
-DEFAULT_BASE_URL = "http://reachy-mini:8000"
+DEFAULT_BASE_URL = "http://reachy-mini.local:8000"
 DEFAULT_MEDIA_BACKEND = "webrtc"
 
 

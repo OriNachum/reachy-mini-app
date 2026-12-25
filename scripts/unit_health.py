@@ -18,7 +18,7 @@ ordinary resting state (``media_released=true``), which is healthy.
 Exit 0 = healthy, start the session. Exit 1 = unhealthy, do not start.
 
 Usage: scripts/unit_health.py [base_url]
-       (default: $REACHY_BASE_URL, else http://reachy-mini:8000)
+       (default: $REACHY_BASE_URL, else http://reachy-mini.local:8000)
 """
 
 import json
@@ -31,7 +31,7 @@ from urllib.parse import urlparse
 BASE = (
     sys.argv[1]
     if len(sys.argv) > 1
-    else os.environ.get("REACHY_BASE_URL", "http://reachy-mini:8000")
+    else os.environ.get("REACHY_BASE_URL", "http://reachy-mini.local:8000")
 )
 _PARSED = urlparse(BASE)
 HOST = _PARSED.hostname or ""
