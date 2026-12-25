@@ -2,14 +2,14 @@
 
 Companion to [`jetson-thor-socialvla.md`](jetson-thor-socialvla.md) §9 Phase 1 and [`phase0-validation.md`](phase0-validation.md). Stack: main ← PR #2 (plan, merged) ← PR #3 (Phase 0) ← **this PR**.
 
-**Status (2026-12-25): proposal.** Decisions D1–D6 are put up for review in this PR. This PR contains no code — it is the plan of record Phase 1 will be built against.
+**Status (2026-12-25): proposal — D2 decided.** D2 was decided by the operator on 2026-12-25 (runtime lives in `reachy-mini-app`); D1, D3–D6 remain up for review in this PR. This PR contains no code — it is the plan of record Phase 1 will be built against.
 
 ## 1. Summary
 
 Phase 1 makes the robot *talk and decide* — and nothing else. Four integrations and two pieces of machinery:
 
 1. **Speech through lobes Realtime** — the backend already runs healthy on Thor (`lobes-realtime:thor`, measured in Phase 0). What is missing is the robot-side runtime wiring.
-2. **Nemotron 3.5 Decision wired to the behavior engine** through `agent attach` / the intent spool — restart the container that exited on Thor, calibrate on Thor, and close OQ-2 by measurement.
+2. **Nemotron 3.5 Decision wired to the behavior engine** through the intent spool — restart the container that exited on Thor, calibrate on Thor, and close OQ-2 by measurement. The runtime itself grows inside this repo's scaffold (D2, decided).
 3. **NFC hat configuration** — hat → config (instructions, voice, adapters, permissions); permissions only ever narrow.
 4. **The OQ-7 seam built** — the spool transport that lets a Thor-hosted proposer reach a robot-side spool. The architectural keystone.
 5. **Machinery:** minimal OTA (sign + version + rollback, demonstrated on one test artifact) and the jev-factory verifier eval suite (the pattern — its first model is untrained).
@@ -38,9 +38,9 @@ The measured topology overrides §3's same-box assumption: the daemon lives on t
 
 Proposed §3 amendment (one sentence): *"Phase 0 measurement amended this section: the daemon lives on the CM4's WiFi and the USB tether is power/console-only; Phase 1's control path is the LAN with `wireless pin` plus per-session media-health checks."*
 
-### D2 — Architecture: extend `agent embody` first
+### D2 — Architecture: the runtime lives in reachy-mini-app (decided 2026-12-25)
 
-Phase 1 must explicitly choose (plan §9): extend `agent embody`, attach a separate decider process, or run both. **Proposal: extend `agent embody`.** It already provides ears, voice and a cue-triggered mind beside the engine; the decider attaches later as a *proposer* to the spool, not as a second media owner. Under reachy-mini-cli's single-SDK-owner conflict rules, one owner at a time is the conservative reading; a separate decider process is deferred until the seam proves it needs one.
+Phase 1 must explicitly choose (plan §9) where the runtime lives: extend `agent embody`, attach a separate decider process, or run both. **Decision (operator, 2026-12-25): the runtime lives in this repo — `reachy-mini-app`, built on the `ReachyMiniApp` scaffold** (entry point `reachy_mini_app.main:ReachyMiniApp`, controls page on `:8042`), running on the Pollen Robotics Reachy Mini platform. Rationale: the app base is the documented on-robot application — others can understand and pick it up; Phase 1 extends it rather than forking or replacing it. The CLI's `agent` seams (`attach`/`embody`) stay the reference pattern — the loop is AI-agnostic and a mind attaches externally — but the Phase 1 runtime ships inside reachy-mini-app. The decider attaches later as a *proposer* to the spool, not as a second media owner; one SDK media owner at a time stays the conservative rule.
 
 ### D3 — Speech path
 
@@ -56,7 +56,7 @@ The spool is documented local-only ("none (feeds + spool)"); Phase 1 builds the 
 
 ### D6 — Runtime placement: core bring-up first, then a unit-deploy slice
 
-- **Placement A (core, no unit code deploy):** the runtime (`agent attach`) runs on `core` with `REACHY_BASE_URL` → `http://192.168.1.162:8000` — the documented dev-box pattern. It proves the seam + speech-loop logic without touching the unit. The mic source is conditional on the operator's routing answer; if `core`'s XVF3800 is not the robot's array, Placement A hears through `core`'s mic (a bring-up acoustics caveat, recorded).
+- **Placement A (core, no unit code deploy):** the runtime (this repo's `ReachyMiniApp` scaffold) runs on `core` with `REACHY_BASE_URL` → `http://192.168.1.162:8000` — the documented dev-box pattern. It proves the seam + speech-loop logic without touching the unit. The mic source is conditional on the operator's routing answer; if `core`'s XVF3800 is not the robot's array, Placement A hears through `core`'s mic (a bring-up acoustics caveat, recorded).
 - **Placement B (unit deploy, native audio):** the runtime runs on the CM4 — native mic + speaker. This is the "deploy onto the Reachy Mini unit" slice; it is gated on T1 (operator access), T2 (reachability policy) and T11 (OTA machinery for delivery).
 
 Sequence: A then B. A de-risks the logic; B makes the robot hear and speak natively.
@@ -84,7 +84,7 @@ flowchart LR
     D --- B --- M
   end
   subgraph CORE["core (.140) — Placement A"]
-    R["agent attach runtime<br>spool + validation bridge<br>REACHY_BASE_URL → .162"]
+    R["reachy-mini-app runtime<br>spool + validation bridge<br>REACHY_BASE_URL → .162"]
     MIC["mic source (routing answer pending)"]
   end
   subgraph THOR["thor (.146)"]
