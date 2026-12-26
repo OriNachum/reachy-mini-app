@@ -143,13 +143,17 @@ if __name__ == "__main__":
         if host:
             # Phase-1 session flow (B6a): run the T3 health gate, read daemon
             # state, acquire media if the unit is at rest (bounded to one
-            # call), then construct with the decided explicit media backend +
-            # host pin. Release on shutdown happens exactly once, and only if
-            # this session acquired. Without the pin the path below is the
-            # unchanged SDK default.
+            # call), wait for the daemon's reachymini media producer to
+            # register (wave-2 race: a fresh acquire answers :8443 before the
+            # producer registers, so the SDK's WebRTC construction lookup would
+            # raise KeyError), then construct with the decided explicit media
+            # backend + host pin. Release on shutdown happens exactly once, and
+            # only if this session acquired. Without the pin the path below is
+            # the unchanged SDK default.
             flow = SessionFlow(host=host)
             try:
                 flow.prepare()
+                flow.wait_for_producer()
             except SessionFlowError as exc:
                 print(f"phase1 session aborted: {exc}")
                 sys.exit(1)

@@ -139,6 +139,7 @@ class ConstructionTest(unittest.TestCase):
             acquire=lambda url: True,
             release=mock.Mock(return_value=True),
             app_factory=factory,
+            producer_ready=lambda: True,
         )
         flow.prepare()
         with self.assertRaises(SessionFlowError) as ctx:
@@ -157,6 +158,7 @@ class ConstructionTest(unittest.TestCase):
             acquire=lambda url: True,
             release=mock.Mock(return_value=True),
             app_factory=factory,
+            producer_ready=lambda: True,
         )
         flow.prepare()
         flow.launch()
@@ -171,6 +173,81 @@ class ConstructionTest(unittest.TestCase):
         )
         with self.assertRaises(SessionFlowError):
             flow.launch()
+
+
+class ProducerReadinessTest(unittest.TestCase):
+    def test_wait_for_producer_proceeds_when_ready(self):
+        probe = mock.Mock(return_value=True)
+        flow = SessionFlow(
+            host="robot.local",
+            gate_runner=lambda url: True,
+            state_reader=lambda url: {"media_released": True},
+            acquire=lambda url: True,
+            release=mock.Mock(return_value=True),
+            producer_ready=probe,
+        )
+        flow.prepare()
+        flow.wait_for_producer()  # must not raise
+        probe.assert_called_once()
+
+    def test_wait_for_producer_times_out_with_named_error(self):
+        probe = mock.Mock(return_value=False)
+        flow = SessionFlow(
+            host="robot.local",
+            gate_runner=lambda url: True,
+            state_reader=lambda url: {"media_released": True},
+            acquire=lambda url: True,
+            release=mock.Mock(return_value=True),
+            producer_ready=probe,
+        )
+        flow.prepare()
+        with self.assertRaises(SessionFlowError) as ctx:
+            flow.wait_for_producer()
+        self.assertIn("reachymini", str(ctx.exception))
+        self.assertIn("not ready", str(ctx.exception))
+
+    def test_launch_producer_not_ready_aborts_before_construction(self):
+        factory = RecordingFactory()
+        flow = SessionFlow(
+            host="robot.local",
+            gate_runner=lambda url: True,
+            state_reader=lambda url: {"media_released": True},
+            acquire=lambda url: True,
+            release=mock.Mock(return_value=True),
+            app_factory=factory,
+            producer_ready=lambda: False,
+        )
+        flow.prepare()
+        with self.assertRaises(SessionFlowError):
+            flow.launch()
+        self.assertEqual(factory.calls, [])  # construction never attempted
+
+    def test_prepare_captures_wlan_ip_as_signalling_host(self):
+        flow = SessionFlow(
+            host="robot.local",
+            gate_runner=lambda url: True,
+            state_reader=lambda url: {
+                "media_released": True,
+                "wlan_ip": "10.0.0.5",
+            },
+            acquire=lambda url: True,
+            release=mock.Mock(return_value=True),
+            producer_ready=lambda: True,
+        )
+        flow.prepare()
+        self.assertEqual(flow._signalling_host, "10.0.0.5")
+
+    def test_signalling_host_falls_back_to_pin_without_wlan_ip(self):
+        flow = SessionFlow(
+            host="robot.local",
+            gate_runner=lambda url: True,
+            state_reader=lambda url: {"media_released": True},
+            acquire=lambda url: True,
+            release=mock.Mock(return_value=True),
+            producer_ready=lambda: True,
+        )
+        flow.prepare()
+        self.assertEqual(flow._signalling_host, "robot.local")
 
 
 class DefaultsTest(unittest.TestCase):
