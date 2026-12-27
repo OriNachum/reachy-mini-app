@@ -33,7 +33,6 @@ from reachy_mini_app.phase1.config import Phase1Config
 from reachy_mini_app.phase1.spool.consumer import SpoolConsumer
 from reachy_mini_app.phase1.spool.validation_bridge import (
     Outcome,
-    OutcomeKind,
     ValidationBridge,
 )
 

@@ -135,7 +135,6 @@ class SpoolConsumer:
             self._named_drop(DROP_MALFORMED, path, f"invalid {problem}")
             self._quarantine(path, DROP_MALFORMED)
             return None
-        assert isinstance(raw, dict)
         if raw.get("source") != self.expected_source:
             self._named_drop(
                 DROP_UNKNOWN_SOURCE,

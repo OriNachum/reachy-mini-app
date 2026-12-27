@@ -56,7 +56,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping
-from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from reachy_mini_app.phase1.config import Phase1Config
 
@@ -306,7 +306,7 @@ class RealtimeClient:
             raise RealtimeConnectionError(self._redact(f"ws handshake failed: {exc}")) from exc
         try:
             first = self.recv_event()
-        except RealtimeServerEventError as exc:
+        except RealtimeServerEventError:
             # A named error before session.created: invalid_session_config
             # is rejected before any session exists (openai-api.md:583-584).
             raise

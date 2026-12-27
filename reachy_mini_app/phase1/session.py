@@ -46,7 +46,7 @@ untouched.
 from __future__ import annotations
 
 import json
-import subprocess
+import subprocess  # nosec B404
 import sys
 import time
 import urllib.error
@@ -93,7 +93,7 @@ class SessionDecision:
 
 def _default_gate_runner(script: Path, base_url: str) -> bool:
     """Run the T3 gate as a subprocess; True iff it exits 0."""
-    proc = subprocess.run(
+    proc = subprocess.run(  # nosec B603
         [sys.executable, str(script), base_url],
         capture_output=True,
         text=True,
@@ -104,7 +104,7 @@ def _default_gate_runner(script: Path, base_url: str) -> bool:
 
 def _http_json(url: str, method: str = "GET", timeout: float = 5.0) -> dict:
     req = urllib.request.Request(url, method=method)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
         return json.load(resp)
 
 
@@ -154,7 +154,7 @@ def _default_producer_ready(
             producers = get_producer_list(host, port)
             if any(meta.get("name") == PRODUCER_NAME for meta in producers.values()):
                 return True
-        except Exception:
+        except Exception:  # nosec B110
             # Signalling not answering yet (or a transient): keep polling
             # until the deadline rather than surfacing a raw transport error.
             pass
