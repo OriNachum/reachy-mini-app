@@ -1,0 +1,178 @@
+{
+  "schema_version": 1,
+  "captured_at": "2026-12-26T09:23:55Z",
+  "repo": "pollen-robotics/reachy_mini",
+  "repo_url": "https://github.com/pollen-robotics/reachy_mini.git",
+  "default_branch": "main",
+  "workdir": "/tmp/opencode/daemon-fork/repo",
+  "sources": [
+    {
+      "id": "S1-ik-sets-target",
+      "ref": "v1.16.0",
+      "path": "src/reachy_mini/daemon/backend/abstract.py",
+      "quote": "self.target_head_joint_positions = joints",
+      "lines_start": 473,
+      "lines_end": 477,
+      "commit": "9746f0fadf5249790e6b6922cfd764bf4b6a42b0",
+      "meta": {
+        "commit_authored_at": "2026-12-08T15:02:26+00:00",
+        "commit_subject": "Release: v1.16.0"
+      },
+      "branches": [
+        "stewart-current-telemetry",
+        "remotes/origin/stewart-current-telemetry",
+        "remotes/upstream/v1.16-release"
+      ],
+      "tags": [
+        "v1.16.0"
+      ],
+      "quote_in_range": true,
+      "cited_text": "        joints = self.head_kinematics.ik(pose, body_yaw=body_yaw)\n        if joints is None or np.any(np.isnan(joints)):\n            raise ValueError(\"WARNING: Collision detected or head pose not achievable!\")\n\n        self.target_head_joint_positions = joints",
+      "status": "ok"
+    },
+    {
+      "id": "S2-daemon-euler-convention",
+      "ref": "v1.16.0",
+      "path": "src/reachy_mini/daemon/app/models.py",
+      "quote": "rotation = R.from_euler(\"xyz\", [self.roll, self.pitch, self.yaw])",
+      "lines_start": 97,
+      "lines_end": 97,
+      "commit": "9746f0fadf5249790e6b6922cfd764bf4b6a42b0",
+      "meta": {
+        "commit_authored_at": "2026-12-08T15:02:26+00:00",
+        "commit_subject": "Release: v1.16.0"
+      },
+      "branches": [
+        "stewart-current-telemetry",
+        "remotes/origin/stewart-current-telemetry",
+        "remotes/upstream/v1.16-release"
+      ],
+      "tags": [
+        "v1.16.0"
+      ],
+      "quote_in_range": true,
+      "cited_text": "        rotation = R.from_euler(\"xyz\", [self.roll, self.pitch, self.yaw])",
+      "status": "ok"
+    },
+    {
+      "id": "S3-stewart-legs-head-joints-1-7",
+      "ref": "v1.16.0",
+      "path": "src/reachy_mini/daemon/backend/robot/backend.py",
+      "quote": "self.c.set_stewart_platform_position(present_head_joints[1:].tolist())",
+      "lines_start": 359,
+      "lines_end": 359,
+      "commit": "9746f0fadf5249790e6b6922cfd764bf4b6a42b0",
+      "meta": {
+        "commit_authored_at": "2026-12-08T15:02:26+00:00",
+        "commit_subject": "Release: v1.16.0"
+      },
+      "branches": [
+        "stewart-current-telemetry",
+        "remotes/origin/stewart-current-telemetry",
+        "remotes/upstream/v1.16-release"
+      ],
+      "tags": [
+        "v1.16.0"
+      ],
+      "quote_in_range": true,
+      "cited_text": "            self.c.set_stewart_platform_position(present_head_joints[1:].tolist())",
+      "status": "ok"
+    },
+    {
+      "id": "S4-state-full-target-flags",
+      "ref": "v1.16.0",
+      "path": "src/reachy_mini/daemon/app/routers/state.py",
+      "quote": "with_target_head_joints: bool = False,",
+      "lines_start": 89,
+      "lines_end": 96,
+      "commit": "9746f0fadf5249790e6b6922cfd764bf4b6a42b0",
+      "meta": {
+        "commit_authored_at": "2026-12-08T15:02:26+00:00",
+        "commit_subject": "Release: v1.16.0"
+      },
+      "branches": [
+        "stewart-current-telemetry",
+        "remotes/origin/stewart-current-telemetry",
+        "remotes/upstream/v1.16-release"
+      ],
+      "tags": [
+        "v1.16.0"
+      ],
+      "quote_in_range": true,
+      "cited_text": "async def get_full_state(\n    with_control_mode: bool = True,\n    with_head_pose: bool = True,\n    with_target_head_pose: bool = False,\n    with_head_joints: bool = False,\n    with_target_head_joints: bool = False,\n    with_body_yaw: bool = True,\n    with_target_body_yaw: bool = False,",
+      "status": "ok"
+    },
+    {
+      "id": "S5-fullstate-target-fields",
+      "ref": "v1.16.0",
+      "path": "src/reachy_mini/daemon/app/models.py",
+      "quote": "target_head_joints: list[float] | None = None",
+      "lines_start": 149,
+      "lines_end": 158,
+      "commit": "9746f0fadf5249790e6b6922cfd764bf4b6a42b0",
+      "meta": {
+        "commit_authored_at": "2026-12-08T15:02:26+00:00",
+        "commit_subject": "Release: v1.16.0"
+      },
+      "branches": [
+        "stewart-current-telemetry",
+        "remotes/origin/stewart-current-telemetry",
+        "remotes/upstream/v1.16-release"
+      ],
+      "tags": [
+        "v1.16.0"
+      ],
+      "quote_in_range": true,
+      "cited_text": "class FullState(BaseModel):\n    \"\"\"Represent the full state of the robot including all joint positions and poses.\"\"\"\n\n    control_mode: MotorControlMode | None = None\n    head_pose: AnyPose | None = None\n    target_head_pose: AnyPose | None = None\n    head_joints: list[float] | None = None\n    target_head_joints: list[float] | None = None\n    body_yaw: float | None = None\n    target_body_yaw: float | None = None",
+      "status": "ok"
+    },
+    {
+      "id": "S6-target-attr-init",
+      "ref": "v1.16.0",
+      "path": "src/reachy_mini/daemon/backend/abstract.py",
+      "quote": "self.target_head_joint_positions:",
+      "lines_start": 167,
+      "lines_end": 181,
+      "commit": "9746f0fadf5249790e6b6922cfd764bf4b6a42b0",
+      "meta": {
+        "commit_authored_at": "2026-12-08T15:02:26+00:00",
+        "commit_subject": "Release: v1.16.0"
+      },
+      "branches": [
+        "stewart-current-telemetry",
+        "remotes/origin/stewart-current-telemetry",
+        "remotes/upstream/v1.16-release"
+      ],
+      "tags": [
+        "v1.16.0"
+      ],
+      "quote_in_range": true,
+      "cited_text": "        self.target_head_pose: Annotated[NDArray[np.float64], (4, 4)] | None = (\n            None  # 4x4 pose matrix\n        )\n        self.target_body_yaw: float | None = (\n            None  # Last body yaw used in IK computations\n        )\n\n        self.target_head_joint_positions: (\n            Annotated[NDArray[np.float64], (7,)] | None\n        ) = None  # [yaw, 0, 1, 2, 3, 4, 5]\n        self.current_head_joint_positions: (\n            Annotated[NDArray[np.float64], (7,)] | None\n        ) = None  # [yaw, 0, 1, 2, 3, 4, 5]\n        self.target_antenna_joint_positions: (\n            Annotated[NDArray[np.float64], (2,)] | None",
+      "status": "ok"
+    },
+    {
+      "id": "S7-state-full-target-joints-setter",
+      "ref": "v1.16.0",
+      "path": "src/reachy_mini/daemon/app/routers/state.py",
+      "quote": "result[\"target_head_joints\"] = backend.target_head_joint_positions",
+      "lines_start": 121,
+      "lines_end": 122,
+      "commit": "9746f0fadf5249790e6b6922cfd764bf4b6a42b0",
+      "meta": {
+        "commit_authored_at": "2026-12-08T15:02:26+00:00",
+        "commit_subject": "Release: v1.16.0"
+      },
+      "branches": [
+        "stewart-current-telemetry",
+        "remotes/origin/stewart-current-telemetry",
+        "remotes/upstream/v1.16-release"
+      ],
+      "tags": [
+        "v1.16.0"
+      ],
+      "quote_in_range": true,
+      "cited_text": "    if with_target_head_joints:\n        result[\"target_head_joints\"] = backend.target_head_joint_positions",
+      "status": "ok"
+    }
+  ]
+}

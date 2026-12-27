@@ -1,0 +1,65 @@
+{
+  "repo_dir": "/tmp/opencode/daemon-fork/repo",
+  "repo": "pollen-robotics/reachy_mini",
+  "repo_url": "https://github.com/pollen-robotics/reachy_mini.git",
+  "default_branch": "main",
+  "workdir": "/tmp/opencode/daemon-fork/repo",
+  "sources": [
+    {
+      "id": "S1-ik-sets-target",
+      "ref": "v1.16.0",
+      "path": "src/reachy_mini/daemon/backend/abstract.py",
+      "lines_start": 473,
+      "lines_end": 477,
+      "quote": "self.target_head_joint_positions = joints"
+    },
+    {
+      "id": "S2-daemon-euler-convention",
+      "ref": "v1.16.0",
+      "path": "src/reachy_mini/daemon/app/models.py",
+      "lines_start": 97,
+      "lines_end": 97,
+      "quote": "rotation = R.from_euler(\"xyz\", [self.roll, self.pitch, self.yaw])"
+    },
+    {
+      "id": "S3-stewart-legs-head-joints-1-7",
+      "ref": "v1.16.0",
+      "path": "src/reachy_mini/daemon/backend/robot/backend.py",
+      "lines_start": 359,
+      "lines_end": 359,
+      "quote": "self.c.set_stewart_platform_position(present_head_joints[1:].tolist())"
+    },
+    {
+      "id": "S4-state-full-target-flags",
+      "ref": "v1.16.0",
+      "path": "src/reachy_mini/daemon/app/routers/state.py",
+      "lines_start": 89,
+      "lines_end": 96,
+      "quote": "with_target_head_joints: bool = False,"
+    },
+    {
+      "id": "S5-fullstate-target-fields",
+      "ref": "v1.16.0",
+      "path": "src/reachy_mini/daemon/app/models.py",
+      "lines_start": 149,
+      "lines_end": 158,
+      "quote": "target_head_joints: list[float] | None = None"
+    },
+    {
+      "id": "S6-target-attr-init",
+      "ref": "v1.16.0",
+      "path": "src/reachy_mini/daemon/backend/abstract.py",
+      "lines_start": 167,
+      "lines_end": 181,
+      "quote": "self.target_head_joint_positions:"
+    },
+    {
+      "id": "S7-state-full-target-joints-setter",
+      "ref": "v1.16.0",
+      "path": "src/reachy_mini/daemon/app/routers/state.py",
+      "lines_start": 121,
+      "lines_end": 122,
+      "quote": "result[\"target_head_joints\"] = backend.target_head_joint_positions"
+    }
+  ]
+}
