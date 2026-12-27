@@ -1,0 +1,35 @@
+REST_BASELINE yaw_rest=-0.0279 pitch_rest=-0.0035 antL=0.1335 antR=0.0951 currents_rest=[20, -24, 33, -30, 25, -20] dry_run=False
+CONNECTED
+TORQUE_ON
+MODE_AFTER_ENABLE {"mode": "enabled"}
+REST_RECAPTURED yaw=-0.0280 pitch=-0.0036
+LEG_SKIPPED tag=loop_up_3.0 cmd=3.0 dist=6.719deg
+LEG_SKIPPED tag=loop_up_4.5 cmd=4.5 dist=20.006deg
+LEG_SKIPPED tag=loop_up_5.0 cmd=5.0 dist=29.625deg
+LEG_SKIPPED tag=back_plus_3.5 cmd=3.5 dist=29.262deg
+LEG_SKIPPED tag=back_plus_2.0 cmd=2.0 dist=28.628deg
+LEG_SKIPPED tag=back_plus_0.5 cmd=0.5 dist=28.031deg
+LEG_SKIPPED tag=back_plus_0.0 cmd=0.0 dist=27.858deg
+LEG_SKIPPED tag=loop_down_-1.5 cmd=-1.5 dist=27.406deg
+LEG_SKIPPED tag=loop_down_-3.0 cmd=-3.0 dist=27.002deg
+LEG_SKIPPED tag=loop_down_-4.5 cmd=-4.5 dist=26.674deg
+LEG_SKIPPED tag=loop_down_-5.0 cmd=-5.0 dist=26.567deg
+LEG_SKIPPED tag=back_minus_-3.5 cmd=-3.5 dist=26.884deg
+LEG_SKIPPED tag=back_minus_-2.0 cmd=-2.0 dist=27.263deg
+LEG_SKIPPED tag=back_minus_-0.5 cmd=-0.5 dist=27.692deg
+LEG_SKIPPED tag=back_minus_0.0 cmd=0.0 dist=27.883deg
+LEG_SKIPPED tag=ab_goto_mid_plus cmd=1.5 dist=28.434deg
+LEG_SKIPPED tag=ab_goto_end_plus cmd=3.0 dist=29.014deg
+LEG_SKIPPED tag=ab_goto_back_mid_plus cmd=1.5 dist=28.431deg
+LEG_SKIPPED tag=ab_goto_back_plus cmd=0.0 dist=27.858deg
+LEG_SKIPPED tag=ab_goto_mid_minus cmd=-1.5 dist=19.440deg
+LEG_SKIPPED tag=ab_goto_end_minus cmd=-3.0 dist=28.963deg
+LEG_SKIPPED tag=ab_goto_back_mid_minus cmd=-1.5 dist=29.008deg
+LEG_SKIPPED tag=ab_goto_back_minus cmd=0.0 dist=29.159deg
+CALIBRATION_DONE [{"event": "catchup", "tag": "ab_goto_back_minus", "cmd_deg": 0.0, "attempt": 4, "dist_before": 29.173, "frac": 0.051}, {"event": "catchup", "tag": "ab_goto_back_minus", "cmd_deg": 0.0, "attempt": 5, "dist_before": 29.157, "frac": 0.051}, {"event": "catchup", "tag": "ab_goto_back_minus", "cmd_deg": 0.0, "attempt": 6, "dist_before": 29.173, "frac": 0.051}, {"event": "catchup", "tag": "ab_goto_back_minus", "cmd_deg": 0.0, "attempt": 7, "dist_before": 29.159, "frac": 0.051}, {"event": "catchup", "tag": "ab_goto_back_minus", "cmd_deg": 0.0, "attempt": 8, "dist_before": 29.159, "frac": 0.051}, {"event": "leg_skipped", "tag": "ab_goto_back_minus", "cmd_deg": 0.0, "dist_deg": 29.159, "attempts": 8}, {"event": "set_hold", "tag": "ab_set_minus", "cmd_deg": -3.0, "n": 149}, {"event": "set_hold", "tag": "ab_set_back_minus", "cmd_deg": 0.0, "n": 100}]
+DRIVEN_NEUTRAL iterations=297 elapsed=6.00s
+TORQUE_OFF
+SDK_TURNOFF_DONE
+REST_VERIFY {"mode": "disabled", "currents": [0, 0, 0, 0, 0, 0], "nb_error": 0, "head_yaw": -0.0233709217128497, "head_pitch": -0.11920614644668916, "rest_yaw": -0.028021908894304833, "rest_pitch_from_matrix": -0.003559422554398853}
+SAMPLES_SAVED n=1645 -> yaw-calibration-live-samples.json
+YAW_CALIBRATION_DONE

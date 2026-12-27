@@ -1,0 +1,16 @@
+REST_BASELINE yaw_rest=0.3679 pitch_rest=0.0740 antL=2.6799 antR=-2.7274 currents_rest=[0, 0, 0, 0, 0, 0] dry_run=False
+CONNECTED
+TORQUE_ON
+MODE_AFTER_ENABLE {"mode": "enabled"}
+REANCHOR_START total_rot=22.93deg steps=3 sag_pitch=0.0740
+REANCHOR step 1/3 done pitch=0.0547 yaw=0.3323
+REANCHOR step 2/3 done pitch=0.0239 yaw=0.2202
+REANCHOR step 3/3 done pitch=0.0094 yaw=0.0054
+REANCHOR_DONE new_rest yaw=0.0054 pitch=0.0094
+LADDER_DONE [{"rung": 0.5, "phase": "hold_plus", "n": 199}, {"rung": 0.5, "phase": "transit_plus_to_rest", "n": 99}, {"rung": 0.5, "phase": "hold_minus", "n": 199}, {"rung": 0.5, "phase": "transit_minus_to_rest", "n": 100}, {"rung": 1.0, "phase": "hold_plus", "n": 199}, {"rung": 1.0, "phase": "transit_plus_to_rest", "n": 100}, {"rung": 1.0, "phase": "hold_minus", "n": 199}, {"rung": 1.0, "phase": "transit_minus_to_rest", "n": 100}, {"rung": 2.0, "phase": "hold_plus", "n": 199}, {"rung": 2.0, "phase": "transit_plus_to_rest", "n": 99}, {"rung": 2.0, "phase": "hold_minus", "n": 199}, {"rung": 2.0, "phase": "transit_minus_to_rest", "n": 99}, {"rung": 3.0, "phase": "hold_plus", "n": 199}, {"rung": 3.0, "phase": "transit_plus_to_rest", "n": 100}, {"rung": 3.0, "phase": "hold_minus", "n": 199}, {"rung": 3.0, "phase": "transit_minus_to_rest", "n": 100}, {"rung": 4.0, "phase": "hold_plus", "n": 199}, {"rung": 4.0, "phase": "transit_plus_to_rest", "n": 100}, {"rung": 4.0, "phase": "hold_minus", "n": 199}, {"rung": 4.0, "phase": "transit_minus_to_rest", "n": 99}, {"rung": 5.0, "phase": "hold_plus", "n": 198}, {"rung": 5.0, "phase": "transit_plus_to_rest", "n": 99}, {"rung": 5.0, "phase": "hold_minus", "n": 199}, {"rung": 5.0, "phase": "transit_minus_to_rest", "n": 100}]
+DRIVEN_NEUTRAL iterations=297 elapsed=6.00s
+TORQUE_OFF
+SDK_TURNOFF_DONE
+REST_VERIFY {"mode": "disabled", "currents": [0, 0, 0, 0, 0, 0], "nb_error": 0, "head_yaw": -0.05673145845690348, "head_pitch": 0.2543224110807995, "rest_yaw": 0.005447674941011484, "rest_pitch_from_matrix": 0.00935866176227074}
+SAMPLES_SAVED n=389 -> stiffness-live-samples.json
+STIFFNESS_LADDER_DONE
