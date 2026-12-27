@@ -13,6 +13,7 @@ brief F15/F16):
   ALSA/sounddevice input) selected by config name.
 - "none": mute — a named quiet state (default).
 """
+
 from __future__ import annotations
 
 from reachy_mini_app.phase1.config import Phase1Config
@@ -29,7 +30,5 @@ def resolve_mic_source(cfg: Phase1Config) -> str:
     """
     mode = cfg.mic_source
     if mode not in MIC_MODES:
-        raise ValueError(
-            f"unknown mic source {mode!r}; expected one of {MIC_MODES}"
-        )
+        raise ValueError(f"unknown mic source {mode!r}; expected one of {MIC_MODES}")
     return mode

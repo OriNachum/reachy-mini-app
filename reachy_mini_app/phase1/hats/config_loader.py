@@ -4,6 +4,7 @@ Design contract: an NFC hat selects the active config (instructions,
 voice, adapters, permissions). Permissions only ever NARROW what the
 base config allows (T10); a hat can never widen permissions.
 """
+
 from __future__ import annotations
 
 from typing import Any

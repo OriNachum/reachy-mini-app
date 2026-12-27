@@ -38,6 +38,7 @@ Limits recon (2026-12-25, recorded in /tmp/opencode/phase1-exec/out-b4a/):
   (reachy_mini/daemon/app/models.py:117-137); command_for mirrors that
   shape.
 """
+
 from __future__ import annotations
 
 import dataclasses
@@ -171,9 +172,7 @@ class ValidationBridge:
             if outcome is not None:
                 return outcome
         if "body_yaw" in motion:
-            outcome = self._validate_scalar(
-                motion["body_yaw"], self.yaw_bounds, "body_yaw"
-            )
+            outcome = self._validate_scalar(motion["body_yaw"], self.yaw_bounds, "body_yaw")
             if outcome is not None:
                 return outcome
         return None
@@ -183,9 +182,7 @@ class ValidationBridge:
             return Outcome(OutcomeKind.REJECT, "head_pose_not_mapping")
         missing = [k for k in _HEAD_POSE_KEYS if k not in head_pose]
         if missing:
-            return Outcome(
-                OutcomeKind.REJECT, "head_pose_missing:" + ",".join(missing)
-            )
+            return Outcome(OutcomeKind.REJECT, "head_pose_missing:" + ",".join(missing))
         for key in _HEAD_POSE_KEYS:
             value = head_pose[key]
             if not _is_finite_number(value):

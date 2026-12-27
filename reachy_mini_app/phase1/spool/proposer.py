@@ -21,6 +21,7 @@ never touch the network. The default transport lazily imports ``requests``.
 The Bearer key is passed to the transport in-process only and is never
 logged, printed, or written into any drop record.
 """
+
 from __future__ import annotations
 
 import json
@@ -121,8 +122,10 @@ class GatewayProposer:
     def _resolve_url(self) -> str:
         url = self._explicit_url or derive_gateway_url(self.cfg.realtime_url)
         if not url:
-            raise ProposerError("gateway_unconfigured: no gateway_url and no "
-                                "REACHY_REALTIME_URL to derive one from")
+            raise ProposerError(
+                "gateway_unconfigured: no gateway_url and no "
+                "REACHY_REALTIME_URL to derive one from"
+            )
         return url.rstrip("/") + SYSTEMONE_PATH
 
     def _get_transport(self) -> Callable[..., Any]:
@@ -153,25 +156,28 @@ class GatewayProposer:
             try:
                 response = transport("POST", url, headers, body, self.timeout_seconds)
             except Exception as exc:  # transport-level failure: transient
-                last_drop = NamedDrop("backend_unavailable",
-                                      f"transport error: {type(exc).__name__}: {exc}",
-                                      attempt)
+                last_drop = NamedDrop(
+                    "backend_unavailable", f"transport error: {type(exc).__name__}: {exc}", attempt
+                )
                 self._backoff(attempt)
                 continue
             status = int(getattr(response, "status_code", 0))
             if 200 <= status < 300:
                 decision = response.json()
                 if not isinstance(decision, dict):
-                    last_drop = NamedDrop("malformed_decision",
-                                          f"expected a JSON object, got {type(decision).__name__}",
-                                          attempt)
+                    last_drop = NamedDrop(
+                        "malformed_decision",
+                        f"expected a JSON object, got {type(decision).__name__}",
+                        attempt,
+                    )
                     continue
                 return decision
             if status == 503:
                 # backend_unavailable with Retry-After -> bounded backoff, retry.
                 retry_after = _retry_after_seconds(response.headers)
-                last_drop = NamedDrop("backend_unavailable",
-                                      f"HTTP 503 (Retry-After={retry_after})", attempt)
+                last_drop = NamedDrop(
+                    "backend_unavailable", f"HTTP 503 (Retry-After={retry_after})", attempt
+                )
                 self._backoff(attempt, retry_after=retry_after)
                 continue
             if status == 404:
@@ -198,8 +204,9 @@ class GatewayProposer:
 
     def _record_drop(self, drop: NamedDrop) -> None:
         self.named_drops.append(drop)
-        LOG.warning("proposer named drop: %s (attempts=%d) %s",
-                    drop.name, drop.attempts, drop.detail)
+        LOG.warning(
+            "proposer named drop: %s (attempts=%d) %s", drop.name, drop.attempts, drop.detail
+        )
 
     # -- spool write path (proposer-only writer, D5) ----------------------
 
@@ -268,10 +275,10 @@ class _RequestsResponse:
         return self._response.json()
 
 
-def _requests_transport(method: str, url: str, headers: Mapping[str, str],
-                        body: bytes | None, timeout: float) -> _RequestsResponse:
+def _requests_transport(
+    method: str, url: str, headers: Mapping[str, str], body: bytes | None, timeout: float
+) -> _RequestsResponse:
     import requests  # lazy: importing this module must not require requests
 
-    response = requests.request(method, url, headers=dict(headers), data=body,
-                                 timeout=timeout)
+    response = requests.request(method, url, headers=dict(headers), data=body, timeout=timeout)
     return _RequestsResponse(response)

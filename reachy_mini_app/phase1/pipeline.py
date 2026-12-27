@@ -18,6 +18,7 @@ Design contract (D5 + Phase-1 wave B5):
    NAMED drop (``pipeline_muted``) — counted, logged, recorded. Never
    silent, never executed.
 """
+
 from __future__ import annotations
 
 import json
@@ -87,8 +88,7 @@ class SpoolPipeline:
         bridge: ValidationBridge | None = None,
         sink: Callable[[dict[str, Any]], None] | None = None,
         consumer_factory: (
-            Callable[[Phase1Config, Callable[[dict[str, Any]], None]], SpoolConsumer]
-            | None
+            Callable[[Phase1Config, Callable[[dict[str, Any]], None]], SpoolConsumer] | None
         ) = None,
         clock: Callable[[], float] | None = None,
     ) -> None:
@@ -211,9 +211,7 @@ class SpoolPipeline:
         daemon client, no HTTP call, and no flag that turns it on. Live
         execution waits for Phase 4's shadow gate (D5).
         """
-        raise RuntimeError(
-            "execution is Phase-4-gated (D5): this wave has no live path"
-        )
+        raise RuntimeError("execution is Phase-4-gated (D5): this wave has no live path")
 
     # -- state for the /phase1/status route ----------------------------------
 

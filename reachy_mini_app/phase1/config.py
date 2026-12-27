@@ -8,6 +8,7 @@ Secrets (REACHY_REALTIME_API_KEY, D3) therefore expose two fields:
 (value or None). Callers must branch on presence, never on truthiness,
 and must never log or print key values.
 """
+
 from __future__ import annotations
 
 import os

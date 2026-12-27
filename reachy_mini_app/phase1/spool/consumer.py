@@ -13,6 +13,7 @@ appended, counted per name and logged by name. Quarantine is not a
 proposal write — it removes bad input from the read path without ever
 fabricating one.
 """
+
 from __future__ import annotations
 
 import json
@@ -83,8 +84,7 @@ class SpoolConsumer:
         if self._thread is not None:
             return
         self._stop.clear()
-        self._thread = threading.Thread(target=self._run, name="spool-consumer",
-                                        daemon=True)
+        self._thread = threading.Thread(target=self._run, name="spool-consumer", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
@@ -137,9 +137,11 @@ class SpoolConsumer:
             return None
         assert isinstance(raw, dict)
         if raw.get("source") != self.expected_source:
-            self._named_drop(DROP_UNKNOWN_SOURCE, path,
-                             f"source={raw.get('source')!r} != expected "
-                             f"{self.expected_source!r}")
+            self._named_drop(
+                DROP_UNKNOWN_SOURCE,
+                path,
+                f"source={raw.get('source')!r} != expected " f"{self.expected_source!r}",
+            )
             self._quarantine(path, DROP_UNKNOWN_SOURCE)
             return None
         return raw
@@ -155,8 +157,7 @@ class SpoolConsumer:
     def _named_drop(self, name: str, path: str, detail: str) -> None:
         self.named_drop_counts[name] = self.named_drop_counts.get(name, 0) + 1
         self.named_drops.append(NamedDrop(name=name, path=path, detail=detail))
-        LOG.warning("consumer named drop: %s (%s) %s", name, os.path.basename(path),
-                    detail)
+        LOG.warning("consumer named drop: %s (%s) %s", name, os.path.basename(path), detail)
 
     def _quarantine(self, path: str, reason: str) -> None:
         """Move a bad file into <spool_dir>/drops/ under a name carrying the

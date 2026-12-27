@@ -42,6 +42,7 @@ network or the script).
 The class never issues motion commands; the 20 ms control tick in main.py is
 untouched.
 """
+
 from __future__ import annotations
 
 import json
@@ -187,9 +188,7 @@ class SessionFlow:
         self.host = host
         self.base_url = base_url
         self.media_backend = media_backend
-        self._gate_runner = gate_runner or (
-            lambda url: _default_gate_runner(gate_script, url)
-        )
+        self._gate_runner = gate_runner or (lambda url: _default_gate_runner(gate_script, url))
         self._state_reader = state_reader or _default_state_reader
         self._acquire = acquire or _default_acquire
         self._release = release or _default_release
@@ -239,9 +238,7 @@ class SessionFlow:
                     media_backend=self.media_backend,
                     host=self.host,
                 )
-                raise SessionFlowError(
-                    "media acquire failed — session aborted before construction"
-                )
+                raise SessionFlowError("media acquire failed — session aborted before construction")
             self.acquired = True
             action = "acquire_then_construct"
         else:
@@ -298,9 +295,7 @@ class SessionFlow:
             raise SessionFlowError("no app factory configured")
         self.wait_for_producer()
         try:
-            app = self._app_factory(
-                media_backend=self.media_backend, host=self.host
-            )
+            app = self._app_factory(media_backend=self.media_backend, host=self.host)
         except Exception as exc:
             raise SessionFlowError(
                 f"media construction failed ({type(exc).__name__}) — no retry"

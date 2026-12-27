@@ -47,6 +47,7 @@ header verbatim.
 Threading: this client is synchronous and blocking. The design brief puts
 WS I/O on worker threads; the control tick stays socket-free.
 """
+
 from __future__ import annotations
 
 import base64
@@ -318,9 +319,7 @@ class RealtimeClient:
                 "bad_handshake",
                 f"expected session.created first, got {first.type!r}",
             )
-            raise RealtimeProtocolError(
-                f"expected session.created first, got {first.type!r}"
-            )
+            raise RealtimeProtocolError(f"expected session.created first, got {first.type!r}")
         self.session = first
         self._connected = True
         log.info("realtime session established (session_id=%s)", first.session_id)
@@ -346,8 +345,9 @@ class RealtimeClient:
         is enforced: JSON text, ``input_audio_buffer.append``.
         """
         if not isinstance(pcm16_mono_le, (bytes, bytearray)):
-            raise RealtimeError("send_utterance expects raw PCM16 bytes, got "
-                                + type(pcm16_mono_le).__name__)
+            raise RealtimeError(
+                "send_utterance expects raw PCM16 bytes, got " + type(pcm16_mono_le).__name__
+            )
         audio = base64.b64encode(bytes(pcm16_mono_le)).decode("ascii")
         self._send_frame({"type": "input_audio_buffer.append", "audio": audio})
 
@@ -371,7 +371,8 @@ class RealtimeClient:
             raise RealtimeConnectionError(self._redact(f"ws recv failed: {exc}")) from exc
         if isinstance(raw, (bytes, bytearray)):
             self._record(
-                "protocol", "binary_frame",
+                "protocol",
+                "binary_frame",
                 "received a binary frame; the #151 wire is JSON text events only",
             )
             raise RealtimeProtocolError(
@@ -422,7 +423,9 @@ class RealtimeClient:
             elif event.type == "response.audio.delta":
                 delta = event.payload.get("delta")
                 if not isinstance(delta, str):
-                    self._record("protocol", "bad_delta", "response.audio.delta lacks base64 'delta'")
+                    self._record(
+                        "protocol", "bad_delta", "response.audio.delta lacks base64 'delta'"
+                    )
                     raise RealtimeProtocolError("response.audio.delta lacks base64 'delta'")
                 chunks.append(
                     AudioChunk(

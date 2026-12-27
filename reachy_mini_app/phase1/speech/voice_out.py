@@ -34,6 +34,7 @@ backends are ready; which one production wires is a deploy-time decision
 (the daemon URL is not a Phase1Config field today). Nothing here retries:
 a backend failure is recorded as a :class:`NamedFailure` and raised once.
 """
+
 from __future__ import annotations
 
 import io
@@ -143,9 +144,7 @@ class DaemonHttpSoundBackend:
                 body = resp.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "replace")[:200]
-            raise VoiceOutBackendError(
-                f"daemon HTTP {exc.code} on {path}: {detail}"
-            ) from exc
+            raise VoiceOutBackendError(f"daemon HTTP {exc.code} on {path}: {detail}") from exc
         except (urllib.error.URLError, OSError) as exc:
             raise VoiceOutBackendError(f"daemon HTTP unreachable on {path}: {exc}") from exc
         try:
@@ -231,14 +230,13 @@ class VoiceOut:
     # -- internals ----------------------------------------------------------
 
     def _record(self, kind: str, code: str, message: str) -> None:
-        self.failures.append(
-            NamedFailure(kind=kind, code=code, message=message)
-        )
+        self.failures.append(NamedFailure(kind=kind, code=code, message=message))
 
     def _require_backend(self) -> SoundBackend:
         if self._backend is None:
             self._record(
-                "config", "no_backend",
+                "config",
+                "no_backend",
                 "no sound backend wired (pass backend=, media=, or daemon_url=)",
             )
             raise VoiceOutConfigError(
@@ -277,7 +275,8 @@ class VoiceOut:
         """
         if fmt not in SUPPORTED_FORMATS:
             self._record(
-                "format", "unsupported_format",
+                "format",
+                "unsupported_format",
                 f"unsupported format {fmt!r}; supported: {sorted(SUPPORTED_FORMATS)}",
             )
             raise VoiceOutFormatError(
@@ -285,17 +284,17 @@ class VoiceOut:
             )
         if not isinstance(audio_bytes, (bytes, bytearray)):
             self._record(
-                "format", "bad_audio_type",
+                "format",
+                "bad_audio_type",
                 f"audio must be bytes, got {type(audio_bytes).__name__}",
             )
-            raise VoiceOutFormatError(
-                f"audio must be bytes, got {type(audio_bytes).__name__}"
-            )
+            raise VoiceOutFormatError(f"audio must be bytes, got {type(audio_bytes).__name__}")
         data = bytes(audio_bytes)
         if fmt == "pcm16":
             if len(data) % 2:
                 self._record(
-                    "format", "odd_pcm_length",
+                    "format",
+                    "odd_pcm_length",
                     f"PCM16 payload has odd length {len(data)}",
                 )
                 raise VoiceOutFormatError(f"PCM16 payload has odd length {len(data)}")
@@ -306,7 +305,8 @@ class VoiceOut:
         else:  # fmt == "wav"
             if not (len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WAVE"):
                 self._record(
-                    "format", "bad_wav_header",
+                    "format",
+                    "bad_wav_header",
                     "fmt='wav' but payload is not RIFF/WAVE",
                 )
                 raise VoiceOutFormatError("fmt='wav' but payload is not RIFF/WAVE")
@@ -325,7 +325,8 @@ class VoiceOut:
             raise VoiceOutFormatError(f"freq_hz must be > 0, got {freq_hz!r}")
         if not (isinstance(duration_s, (int, float)) and 0 < duration_s <= MAX_TONE_DURATION_S):
             self._record(
-                "format", "invalid_tone_params",
+                "format",
+                "invalid_tone_params",
                 f"duration_s must be in (0, {MAX_TONE_DURATION_S}], got {duration_s!r}",
             )
             raise VoiceOutFormatError(
