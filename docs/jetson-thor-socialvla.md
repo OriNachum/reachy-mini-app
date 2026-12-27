@@ -120,7 +120,7 @@ Proposed action representation (nine dimensions, proposed as an over-parameteriz
 | Antennas | left, right |
 | Body | yaw |
 
-Design note: reachy-mini-cli documents Reachy Mini's exposed motion as a head with pitch/yaw **plus a height (linear) axis**, two antennas, and a rotating body; the motion schema also carries roll on the head channel and refers to "the head's millimetre axes" in the plural. The nine-dimension Cartesian head representation is an *over-parameterization* of those axes that needs a defined kinematic mapping (or should collapse to the true joint space). This must be settled before data collection — **OQ-3**. Expectation-setter: with only head, antennas and body yaw exposed, "gestures" in this plan means head-and-antenna choreography — the skills list below is bounded by that.
+Design note: reachy-mini-cli documents Reachy Mini's exposed motion as a head with pitch/yaw **plus a height (linear) axis**, two antennas, and a rotating body; the motion schema also carries roll on the head channel and refers to "the head's millimetre axes" in the plural. Settled by Phase 0 (2026-12-25 — [phase0-validation.md](phase0-validation.md), OQ-3): the vendored SDK's primary head surface is already this parameterization — a 6-DOF pose target (`create_head_pose(x, y, z, roll, pitch, yaw)`; metres+radians at SDK level, mm+degrees via reachy-mini-cli) internally IK'd into six Stewart legs, plus two antenna revolute joints and one body-yaw revolute joint. The nine-dimension vector *is* the SDK's own surface; no collapse and no extra mapping needed. (A joint-space setter exists alongside; the live unit's measured control loop runs ~45 Hz mean against the 50 Hz nominal.) Expectation-setter: with only head, antennas and body yaw exposed, "gestures" in this plan means head-and-antenna choreography — the skills list below is bounded by that.
 
 What it could learn:
 
@@ -202,7 +202,7 @@ Caveat: jev-factory's first product model is not yet trained — the verifier it
 
 **Phase 0 — Validate the ground (no code).**
 Resolve OQ-1…OQ-9 (§10): LAN topology, Thor's current deployment, the Nemotron Decision serving path, Spark fine-tune capacity, wireless media budget, action-space mapping, the LAN intent transport and engine host box, GR00T's embodiment adaptation for Reachy's DOF, and the denoiser's placement and latency budget.
-*Exit:* every open question answered or explicitly bounded.
+*Exit:* every open question answered or explicitly bounded. **Status (2026-12-25): met** — [`phase0-validation.md`](phase0-validation.md) records the live-probe evidence and the delegated research; four operator action items remain (security password, mic routing, tether type, backend-ready state), none of which block the exit.
 
 **Phase 1 — Integrate.**
 - Note what already exists: the runtime streams mic audio to a lobes `/v1/realtime` session today, and `agent embody` already provides ears, voice and a cue-triggered mind beside the engine (not yet a sustained two-way conversation). Phase 1 must explicitly choose: extend `agent embody`, attach a separate decider process, or run both — under reachy-mini-cli's single-SDK-owner conflict rules.
@@ -228,6 +228,8 @@ Compare SmolVLA vs GR00T N1.7 vs deterministic behaviors (GR00T requires the emb
 *Exit:* comparison report; go/no-go on GR00T for Reachy; AVLA prototype direction chosen.
 
 ## 10. Open questions (unverified as of 2026-12-25)
+
+**Phase 0 update (2026-12-25):** all nine answered or explicitly bounded — evidence: [`phase0-validation.md`](phase0-validation.md). OQ-1/3/4/6/8 answered; OQ-2/5/7/9 bounded. The table below is preserved as originally written.
 
 | # | Question | Why it matters |
 | --- | --- | --- |
