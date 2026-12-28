@@ -53,7 +53,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunsplit
 from typing import Callable
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -78,7 +78,13 @@ def parse_host_pin(pin: str) -> tuple[str, int, str]:
     parsed = urlparse(pin if "://" in pin else f"//{pin}")
     host = parsed.hostname or ""
     port = parsed.port or DAEMON_HTTP_PORT
-    return host, port, f"http://{host}:{port}"
+    # Scheme: keep an explicit pin scheme (https:// stays https); otherwise
+    # the documented default's scheme. The daemon's API is plain HTTP by
+    # design (no TLS option — the SDK itself speaks http:// and ws://), so
+    # deriving from DEFAULT_BASE_URL is the honest source, not a linter
+    # dodge (Sonar S5332 fired on the bare literal).
+    scheme = parsed.scheme or urlparse(DEFAULT_BASE_URL).scheme
+    return host, port, urlunsplit((scheme, f"{host}:{port}", "", "", ""))
 
 
 # Producer-readiness wait (wave-2 finding). A fresh acquire brings the

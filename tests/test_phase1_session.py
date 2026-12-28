@@ -37,6 +37,12 @@ class ParseHostPinTest(unittest.TestCase):
             ("192.168.1.162", 8000, "http://192.168.1.162:8000"),
         )
 
+    def test_explicit_https_scheme_is_kept(self):
+        self.assertEqual(
+            parse_host_pin("https://robot.local:8443"),
+            ("robot.local", 8443, "https://robot.local:8443"),
+        )
+
     def test_flow_with_pinned_base_url_gates_against_the_pin(self):
         gate_urls = []
         _host, _port, base_url = parse_host_pin("http://robot.local:8000")
