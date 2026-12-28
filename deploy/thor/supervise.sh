@@ -28,7 +28,7 @@ for tool in curl python3; do
 done
 
 ENV_FILE="${1:-${REACHY_SUPERVISE_ENV:-$HOME/.config/reachy-app/reachy-app.env}}"
-if [ ! -f "$ENV_FILE" ]; then
+if [[ ! -f "$ENV_FILE" ]]; then
   echo "UNHEALTHY: config file not found: $ENV_FILE" >&2
   exit 2
 fi
@@ -41,7 +41,7 @@ set -a
 set +a
 
 HOST_PIN="${REACHY_APP_HOST:-}"
-if [ -z "$HOST_PIN" ]; then
+if [[ -z "$HOST_PIN" ]]; then
   echo "UNHEALTHY: REACHY_APP_HOST not set in $ENV_FILE" >&2
   exit 2
 fi

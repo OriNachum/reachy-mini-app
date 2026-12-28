@@ -23,7 +23,7 @@ ENV_FILE="$ENV_DIR/reachy-app.env"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # --- 1. clone-or-pull -------------------------------------------------------
-if [ -d "$TARGET_DIR/.git" ]; then
+if [[ -d "$TARGET_DIR/.git" ]]; then
   echo "== repo present at $TARGET_DIR — fast-forward pull =="
   git -C "$TARGET_DIR" pull --ff-only
 else
@@ -37,21 +37,26 @@ if ! command -v uv >/dev/null 2>&1; then
   exit 1
 fi
 echo "== uv sync in $TARGET_DIR =="
+# Sonar S8541 (omit --no-build) documented residual, NOT suppressed: the
+# locked dependency set (uv.lock) includes pygobject, which is SOURCE-ONLY on
+# PyPI (0 wheels — verified 2026-12-28), so `uv sync --no-build` cannot
+# install it on any platform. The lockfile pins the resolved set; the build
+# risk is bounded by that lock, not by the flag.
 (cd "$TARGET_DIR" && uv sync)
 
 # --- 3. config dir + env file (never overwrite operator config) --------------
 mkdir -p "$ENV_DIR"
 # Prefer the template that sits next to this script; fall back to the clone.
 TEMPLATE=""
-if [ -f "$SCRIPT_DIR/reachy-app.env.template" ]; then
+if [[ -f "$SCRIPT_DIR/reachy-app.env.template" ]]; then
   TEMPLATE="$SCRIPT_DIR/reachy-app.env.template"
-elif [ -f "$TARGET_DIR/deploy/thor/reachy-app.env.template" ]; then
+elif [[ -f "$TARGET_DIR/deploy/thor/reachy-app.env.template" ]]; then
   TEMPLATE="$TARGET_DIR/deploy/thor/reachy-app.env.template"
 fi
 
-if [ -f "$ENV_FILE" ]; then
+if [[ -f "$ENV_FILE" ]]; then
   echo "== keeping existing operator config: $ENV_FILE (NOT overwritten) =="
-elif [ -n "$TEMPLATE" ]; then
+elif [[ -n "$TEMPLATE" ]]; then
   cp "$TEMPLATE" "$ENV_FILE"
   echo "== wrote $ENV_FILE from template =="
 else

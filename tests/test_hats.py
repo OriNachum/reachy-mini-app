@@ -73,7 +73,7 @@ class TestExampleHats(unittest.TestCase):
                 self.assertIn("profile", active["voice"])
                 self.assertIsInstance(active["preferences"], dict)
                 granted = active["permissions"]["capabilities"]
-                self.assertTrue(set(granted) <= set(BASE_CAPABILITIES))
+                self.assertLessEqual(set(granted), set(BASE_CAPABILITIES))
 
     def test_examples_have_distinct_configs(self):
         loader = HatConfigLoader(make_cfg(str(EXAMPLES_DIR)))
@@ -121,7 +121,7 @@ class TestNarrowingOnly(unittest.TestCase):
             loader = HatConfigLoader(make_cfg(tmp))
             active = loader.load("quiet")
             self.assertEqual(active["permissions"]["capabilities"], ["speech"])
-            self.assertTrue(set(active["permissions"]["capabilities"]) < set(BASE_CAPABILITIES))
+            self.assertLess(set(active["permissions"]["capabilities"]), set(BASE_CAPABILITIES))
 
     def test_empty_capabilities_allowed(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -135,8 +135,9 @@ class TestErrors(unittest.TestCase):
     """Named errors: unconfigured dir, unknown tag, invalid definition."""
 
     def test_hat_dir_unset_named_error(self):
+        cfg = make_cfg(None)
         with self.assertRaises(HatConfigError) as ctx:
-            HatConfigLoader(make_cfg(None))
+            HatConfigLoader(cfg)
         self.assertTrue(
             str(ctx.exception).startswith("hat_dir_unconfigured: PHASE1_HAT_DIR is not set")
         )
