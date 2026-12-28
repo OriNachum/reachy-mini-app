@@ -10,11 +10,12 @@ the live run. Asserts:
 """
 import json
 import math
+import os
 import urllib.request
 
 import numpy as np
 
-B = "http://192.168.1.162:8000"
+B = os.environ.get("REACHY_LAN_BASE_URL", "http://192.168.1.162:8000")
 
 
 def get(path):
@@ -27,46 +28,46 @@ def head_matrix():
 
 
 # ---- replicated helpers (must match stiffness-ladder.py) ----
-def _interp_pose(M_a, M_b, frac):
+def _interp_pose(m_a, m_b, frac):
     M = np.eye(4)
-    M[:3, 3] = (1.0 - frac) * M_a[:3, 3] + frac * M_b[:3, 3]
-    R = (1.0 - frac) * M_a[:3, :3] + frac * M_b[:3, :3]
-    U, _, Vt = np.linalg.svd(R)
-    R_o = U @ Vt
-    if np.linalg.det(R_o) < 0:
+    M[:3, 3] = (1.0 - frac) * m_a[:3, 3] + frac * m_b[:3, 3]
+    R = (1.0 - frac) * m_a[:3, :3] + frac * m_b[:3, :3]
+    U, _, vt = np.linalg.svd(R)
+    r_o = U @ vt
+    if np.linalg.det(r_o) < 0:
         U[:, -1] *= -1
-        R_o = U @ Vt
-    M[:3, :3] = R_o
+        r_o = U @ vt
+    M[:3, :3] = r_o
     return M
 
 
-def _rot_angle_deg(M_a, M_b):
+def _rot_angle_deg(m_a, m_b):
     # SVD-orthonormalise the relative rotation, then atan2 (stable near 0/180).
     # The bare trace/acos form collapses to 0 for small angles on the API's
     # slightly non-orthonormal matrices. See validate-guard.py.
-    R_rel = M_a[:3, :3].T @ M_b[:3, :3]
-    U, _, Vt = np.linalg.svd(R_rel)
-    R_o = U @ Vt
-    if np.linalg.det(R_o) < 0:
+    r_rel = m_a[:3, :3].T @ m_b[:3, :3]
+    U, _, vt = np.linalg.svd(r_rel)
+    r_o = U @ vt
+    if np.linalg.det(r_o) < 0:
         U[:, -1] *= -1
-        R_o = U @ Vt
-    cos_t = (np.trace(R_o) - 1.0) / 2.0
+        r_o = U @ vt
+    cos_t = (np.trace(r_o) - 1.0) / 2.0
     sin_t = np.linalg.norm([
-        R_o[2, 1] - R_o[1, 2],
-        R_o[0, 2] - R_o[2, 0],
-        R_o[1, 0] - R_o[0, 1],
+        r_o[2, 1] - r_o[1, 2],
+        r_o[0, 2] - r_o[2, 0],
+        r_o[1, 0] - r_o[0, 1],
     ]) / 2.0
     return math.degrees(math.atan2(sin_t, cos_t))
 
 
 def main():
-    M_sag = head_matrix()
+    m_sag = head_matrix()
     print("CURRENT sagged pose (matrix elements used as rest-pose proxies):")
-    print("  M[1,2](pitch-proxy)=%.4f  M[0,2](yaw-proxy)=%.4f" % (M_sag[1, 2], M_sag[0, 2]))
-    print("  translation=%s" % np.round(M_sag[:3, 3], 4).tolist())
+    print("  M[1,2](pitch-proxy)=%.4f  M[0,2](yaw-proxy)=%.4f" % (m_sag[1, 2], m_sag[0, 2]))
+    print("  translation=%s" % np.round(m_sag[:3, 3], 4).tolist())
 
-    M_init = np.eye(4)
-    total_deg = _rot_angle_deg(M_sag, M_init)
+    m_init = np.eye(4)
+    total_deg = _rot_angle_deg(m_sag, m_init)
     step_cap_deg = 8.0
     n_steps = max(1, math.ceil(total_deg / step_cap_deg))
     print("\nRE-ANCHOR PLAN: total_rot=%.2f deg -> n_steps=%d (cap %.1f deg/step)"
@@ -75,10 +76,10 @@ def main():
     # 1. total angle sanity
     assert 0 < total_deg < 90, f"total_rot {total_deg} implausible"
 
-    prev = M_sag
+    prev = m_sag
     max_step = 0.0
     for i in range(1, n_steps + 1):
-        wp = _interp_pose(M_sag, M_init, i / n_steps)
+        wp = _interp_pose(m_sag, m_init, i / n_steps)
         # 2. step displacement from previous pose
         step = _rot_angle_deg(prev, wp)
         max_step = max(max_step, step)
@@ -96,8 +97,8 @@ def main():
         prev = wp
 
     # 4. final waypoint == INIT
-    final = _interp_pose(M_sag, M_init, 1.0)
-    assert np.abs(final - M_init).max() < 1e-9, "final waypoint != INIT"
+    final = _interp_pose(m_sag, m_init, 1.0)
+    assert np.abs(final - m_init).max() < 1e-9, "final waypoint != INIT"
 
     print("\nMAX step displacement = %.2f deg (cap %.1f, hard cap 10.0)" % (max_step, step_cap_deg))
     assert max_step <= 10.0, "exceeds HARD cap"

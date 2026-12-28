@@ -37,8 +37,9 @@ import urllib.request
 
 import numpy as np
 
-HOST = "192.168.1.162"  # mDNS .local does not resolve from this host; use the IP
-B = "http://192.168.1.162:8000"
+# mDNS .local does not resolve from this host; use the IP (env-overridable)
+HOST = os.environ.get("REACHY_LAN_HOST", "192.168.1.162")
+B = os.environ.get("REACHY_LAN_BASE_URL", "http://192.168.1.162:8000")
 HARD_CAP_DEG = 10.0                     # absolute per-move cap
 LADDER_DEG = [0.5, 1.0, 2.0, 3.0, 4.0, 5.0]  # reversal amplitudes (<= cap)
 HOLD_S = 4.0                            # settle+measure at each extreme
@@ -50,8 +51,9 @@ STATE_FULL = (
     "&with_target_head_joints=true&with_head_joints=true"
     "&with_target_body_yaw=true&use_pose_matrix=false"
 )
+STEWART_CURRENT_PATH = "/api/motors/stewart_current"
 DRY_RUN = "--dry-run" in sys.argv
-OUT = "/tmp/opencode/phase1-exec/stiffness-out"
+OUT = os.path.expanduser("~/.local/state/reachy-calibration/stiffness-out")  # private state dir
 os.makedirs(OUT, exist_ok=True)
 
 
@@ -77,25 +79,25 @@ def yaw_rot(deg):
     ])
 
 
-def _interp_pose(M_a, M_b, frac):
+def _interp_pose(m_a, m_b, frac):
     """Interpolate two 4x4 poses: translation linear, rotation SVD-orthogonalised.
 
     numpy-only (no scipy in this venv). Used solely to build bounded waypoints
     for the re-anchor; each returned pose is a valid rigid transform.
     """
     M = np.eye(4)
-    M[:3, 3] = (1.0 - frac) * M_a[:3, 3] + frac * M_b[:3, 3]
-    R = (1.0 - frac) * M_a[:3, :3] + frac * M_b[:3, :3]
-    U, _, Vt = np.linalg.svd(R)
-    R_o = U @ Vt
-    if np.linalg.det(R_o) < 0:  # guard against reflection
+    M[:3, 3] = (1.0 - frac) * m_a[:3, 3] + frac * m_b[:3, 3]
+    R = (1.0 - frac) * m_a[:3, :3] + frac * m_b[:3, :3]
+    U, _, vt = np.linalg.svd(R)
+    r_o = U @ vt
+    if np.linalg.det(r_o) < 0:  # guard against reflection
         U[:, -1] *= -1
-        R_o = U @ Vt
-    M[:3, :3] = R_o
+        r_o = U @ vt
+    M[:3, :3] = r_o
     return M
 
 
-def _rot_angle_deg(M_a, M_b):
+def _rot_angle_deg(m_a, m_b):
     """Magnitude (deg) of the relative rotation between two 4x4 pose matrices.
 
     Robust to the slightly non-orthonormal matrices the daemon API returns
@@ -106,38 +108,38 @@ def _rot_angle_deg(M_a, M_b):
     leg read as dist 0.0 in run #2 and fire blind. Validated offline against
     the saved rest matrix + scipy ground truth (validate-guard.py).
     """
-    R_rel = M_a[:3, :3].T @ M_b[:3, :3]
-    U, _, Vt = np.linalg.svd(R_rel)
-    R_o = U @ Vt
-    if np.linalg.det(R_o) < 0:  # guard against reflection
+    r_rel = m_a[:3, :3].T @ m_b[:3, :3]
+    U, _, vt = np.linalg.svd(r_rel)
+    r_o = U @ vt
+    if np.linalg.det(r_o) < 0:  # guard against reflection
         U[:, -1] *= -1
-        R_o = U @ Vt
-    cos_t = (np.trace(R_o) - 1.0) / 2.0
+        r_o = U @ vt
+    cos_t = (np.trace(r_o) - 1.0) / 2.0
     sin_t = np.linalg.norm([
-        R_o[2, 1] - R_o[1, 2],
-        R_o[0, 2] - R_o[2, 0],
-        R_o[1, 0] - R_o[0, 1],
+        r_o[2, 1] - r_o[1, 2],
+        r_o[0, 2] - r_o[2, 0],
+        r_o[1, 0] - r_o[0, 1],
     ]) / 2.0
     return math.degrees(math.atan2(sin_t, cos_t))
 
 
-def reanchor_to_init(rm, M_sag, step_cap_deg=8.0, step_dur=2.0, settle=0.6):
-    """Bounded recovery of the head from M_sag toward INIT_HEAD_POSE (np.eye(4)).
+def reanchor_to_init(rm, m_sag, step_cap_deg=8.0, step_dur=2.0, settle=0.6):
+    """Bounded recovery of the head from m_sag toward INIT_HEAD_POSE (np.eye(4)).
 
     Splits the total rotation into ceil(angle/step_cap_deg) goto_target legs so
     NO single commanded displacement exceeds step_cap_deg (8 deg < 10 deg hard
     cap). Returns the re-captured present pose = the new neutral baseline.
     """
-    M_init = np.eye(4)
-    total_deg = _rot_angle_deg(M_sag, M_init)
+    m_init = np.eye(4)
+    total_deg = _rot_angle_deg(m_sag, m_init)
     n_steps = max(1, math.ceil(total_deg / step_cap_deg))
     print(
         f"REANCHOR_START total_rot={total_deg:.2f}deg steps={n_steps} "
-        f"sag_pitch={M_sag[1, 2]:.4f}",
+        f"sag_pitch={m_sag[1, 2]:.4f}",
         flush=True,
     )
     for i in range(1, n_steps + 1):
-        wp = _interp_pose(M_sag, M_init, i / n_steps)
+        wp = _interp_pose(m_sag, m_init, i / n_steps)
         # body_yaw=None -> keep the base where it is (contract: body_yaw untouched).
         # goto_target's default body_yaw=0.0 would otherwise rotate the base.
         rm.goto_target(head=wp, duration=step_dur, body_yaw=None)
@@ -154,7 +156,7 @@ def reanchor_to_init(rm, M_sag, step_cap_deg=8.0, step_dur=2.0, settle=0.6):
 # ---- (a) capture rest baseline BEFORE connecting (GET only) ----
 M_rest = head_matrix()
 base_full = get(STATE_FULL)
-base_cur = get("/api/motors/stewart_current")["currents"]
+base_cur = get(STEWART_CURRENT_PATH)["currents"]
 ant_left_rest, ant_right_rest = get("/api/state/present_antenna_joint_positions")
 ANT_REST = np.array([ant_right_rest, ant_left_rest])  # set_target order: [right, left]
 print(
@@ -175,7 +177,7 @@ def sampler():
         t = time.time()
         try:
             sf = get(STATE_FULL)
-            cur = get("/api/motors/stewart_current")["currents"]
+            cur = get(STEWART_CURRENT_PATH)["currents"]
             st = get("/api/daemon/status")
             samples.append({
                 "t": t, "phase": phase["name"],
@@ -233,7 +235,7 @@ try:
         # re-capture baseline post-re-anchor so saved evidence matches the pose /
         # currents the ladder actually starts from (was torque-off/sagged before).
         base_full = get(STATE_FULL)
-        base_cur = get("/api/motors/stewart_current")["currents"]
+        base_cur = get(STEWART_CURRENT_PATH)["currents"]
         print(
             f"REANCHOR_DONE new_rest yaw={M_rest[0, 2]:.4f} pitch={M_rest[1, 2]:.4f}",
             flush=True,
@@ -332,7 +334,7 @@ finally:
     # ---- (g) verify at rest ----
     try:
         mode = get("/api/motors/status")
-        cur = get("/api/motors/stewart_current")["currents"]
+        cur = get(STEWART_CURRENT_PATH)["currents"]
         st = get("/api/daemon/status")
         hp = get("/api/state/present_head_pose")
         verify = {

@@ -11,6 +11,7 @@ Run:  /home/ori/git/reachy-mini-app/.venv/bin/python validate-guard.py
 """
 import json
 import math
+import os
 import sys
 
 import numpy as np
@@ -18,29 +19,29 @@ from scipy.spatial.transform import Rotation as R
 
 MATRIX_PATH = (
     sys.argv[1] if len(sys.argv) > 1
-    else "/tmp/opencode/phase1-exec/repro-path-input.json"
+    else os.path.expanduser("~/.local/state/reachy-calibration/repro-path-input.json")
 )
 
 # ---- the OLD (broken) guard, verbatim from the scripts ----
-def rot_angle_old(M_a, M_b):
-    R_rel = M_a[:3, :3].T @ M_b[:3, :3]
-    c = (np.trace(R_rel) - 1.0) / 2.0
+def rot_angle_old(m_a, m_b):
+    r_rel = m_a[:3, :3].T @ m_b[:3, :3]
+    c = (np.trace(r_rel) - 1.0) / 2.0
     return math.degrees(math.acos(max(-1.0, min(1.0, c))))
 
 
 # ---- the NEW (fixed) guard ----
-def rot_angle_new(M_a, M_b):
-    R_rel = M_a[:3, :3].T @ M_b[:3, :3]
-    U, _, Vt = np.linalg.svd(R_rel)
-    R_o = U @ Vt
-    if np.linalg.det(R_o) < 0:
+def rot_angle_new(m_a, m_b):
+    r_rel = m_a[:3, :3].T @ m_b[:3, :3]
+    U, _, vt = np.linalg.svd(r_rel)
+    r_o = U @ vt
+    if np.linalg.det(r_o) < 0:
         U[:, -1] *= -1
-        R_o = U @ Vt
-    cos_t = (np.trace(R_o) - 1.0) / 2.0
+        r_o = U @ vt
+    cos_t = (np.trace(r_o) - 1.0) / 2.0
     sin_t = np.linalg.norm([
-        R_o[2, 1] - R_o[1, 2],
-        R_o[0, 2] - R_o[2, 0],
-        R_o[1, 0] - R_o[0, 1],
+        r_o[2, 1] - r_o[1, 2],
+        r_o[0, 2] - r_o[2, 0],
+        r_o[1, 0] - r_o[0, 1],
     ]) / 2.0
     return math.degrees(math.atan2(sin_t, cos_t))
 
@@ -60,43 +61,43 @@ def load_rest():
     return np.array(d["rest_matrix"])
 
 
-def _orth_rot(M):
+def _orth_rot(m):
     """Orthonormalise a pose matrix's rotation part (SVD, det-corrected)."""
-    out = np.array(M, dtype=float)
-    Rm = out[:3, :3]
-    U, _, Vt = np.linalg.svd(Rm)
-    Ro = U @ Vt
-    if np.linalg.det(Ro) < 0:
+    out = np.array(m, dtype=float)
+    rm = out[:3, :3]
+    U, _, vt = np.linalg.svd(rm)
+    ro = U @ vt
+    if np.linalg.det(ro) < 0:
         U[:, -1] *= -1
-        Ro = U @ Vt
-    out[:3, :3] = Ro
+        ro = U @ vt
+    out[:3, :3] = ro
     return out
 
 
-def scipy_angle(M_a, M_b):
+def scipy_angle(m_a, m_b):
     """Ground truth: geodesic rotation angle between two pose matrices (deg).
 
     Orthonormalises the inputs first (the API matrices are slightly scaled),
     then uses scipy's quaternion magnitude -- an angle extraction fully
     independent of the atan2(sin,cos) path under test.
     """
-    Ra = R.from_matrix(_orth_rot(M_a)[:3, :3])
-    Rb = R.from_matrix(_orth_rot(M_b)[:3, :3])
-    return float((Ra.inv() * Rb).magnitude()) * 180.0 / math.pi
+    ra = R.from_matrix(_orth_rot(m_a)[:3, :3])
+    rb = R.from_matrix(_orth_rot(m_b)[:3, :3])
+    return float((ra.inv() * rb).magnitude()) * 180.0 / math.pi
 
 
 def main():
-    M_rest = load_rest()
-    Rm = M_rest[:3, :3]
+    m_rest = load_rest()
+    rm = m_rest[:3, :3]
     print("=== saved API rest matrix ===")
-    print("col norms^2:", np.round((Rm ** 2).sum(axis=0), 6).tolist())
-    print("det(R):", round(float(np.linalg.det(Rm)), 6))
+    print("col norms^2:", np.round((rm ** 2).sum(axis=0), 6).tolist())
+    print("det(R):", round(float(np.linalg.det(rm)), 6))
     print()
 
     # --- TEST 1: reproduce the run #2 collapse (1.5 deg leg on non-orth matrix) ---
     print("=== TEST 1: run #2 first-leg collapse (cmd=1.5, head at rest) ===")
-    cur = M_rest.copy()                      # head at rest (non-orth API matrix)
-    target = M_rest @ yaw_rot(1.5)           # commanded +1.5 deg yaw
+    cur = m_rest.copy()                      # head at rest (non-orth API matrix)
+    target = m_rest @ yaw_rot(1.5)           # commanded +1.5 deg yaw
     old = rot_angle_old(cur, target)
     new = rot_angle_new(cur, target)
     gt = scipy_angle(cur, target)
@@ -111,10 +112,10 @@ def main():
     print(f"  {'deg':>6} | {'OLD':>9} | {'NEW':>9} | {'scipyGT':>9} | {'NEW-GT':>10}")
     all_ok = True
     for deg in [0.0, 0.1, 0.5, 1.0, 1.5, 3.0, 5.0, 10.0, 45.0, 90.0, 179.0, 180.0]:
-        target = M_rest @ yaw_rot(deg)
-        o = rot_angle_old(M_rest, target)
-        n = rot_angle_new(M_rest, target)
-        g = scipy_angle(M_rest, target)
+        target = m_rest @ yaw_rot(deg)
+        o = rot_angle_old(m_rest, target)
+        n = rot_angle_new(m_rest, target)
+        g = scipy_angle(m_rest, target)
         ok = abs(n - g) < 1e-3
         all_ok = all_ok and ok
         flag = "" if ok else "  <-- MISMATCH"
@@ -135,12 +136,12 @@ def main():
     # --- TEST 4: scale-inflated matrices (simulate worse API drift) ---
     print("=== TEST 4: synthetic scale inflation (1.0005 -> 1.01) ===")
     for scale in [1.0, 1.0005, 1.005, 1.01]:
-        Rs = Rm * scale  # inflate
-        Ms = np.eye(4)
-        Ms[:3, :3] = Rs
-        target = Ms @ yaw_rot(1.5)
-        o = rot_angle_old(Ms, target)
-        n = rot_angle_new(Ms, target)
+        rs = rm * scale  # inflate
+        ms = np.eye(4)
+        ms[:3, :3] = rs
+        target = ms @ yaw_rot(1.5)
+        o = rot_angle_old(ms, target)
+        n = rot_angle_new(ms, target)
         print(f"  scale={scale:<7} OLD={o:>8.4f}  NEW={n:>8.4f}  (true 1.5)")
     print()
 

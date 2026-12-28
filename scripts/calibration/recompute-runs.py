@@ -2,11 +2,14 @@
 Marks what is file-verified vs what only the session record provides."""
 import json
 import math
+import os
 
 import numpy as np
 
 D = lambda r: None if r is None else round(math.degrees(r), 2)
-SO = "/tmp/opencode/phase1-exec/stiffness-out/"
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_REPO_ROOT = os.path.normpath(os.path.join(_HERE, os.pardir, os.pardir))
+SO = os.path.join(_REPO_ROOT, "docs", "evidence", "calibration") + os.sep
 
 # ---------------- RUN #2: yaw-calibration-live-samples.json ----------------
 d2 = json.load(open(SO + "yaw-calibration-live-samples.json"))
@@ -38,8 +41,14 @@ for s in goto:
             errs.append(abs(math.degrees(a-b)))
 print(f"goto-phase realized-vs-target |delta| max={max(errs):.2f}deg  (n={len(errs)})" if errs else "no goto samples")
 
+
+def _cmd_is_15(v):
+    return v is not None and abs(v - 1.5) < 1e-9
+
+
 # event_log checks: first leg + LEG_SKIPPED
-first = [e for e in el2 if e.get("tag","").startswith("loop_up_1.5") or (e.get("cmd_deg")==1.5 and e.get("event")=="leg_done")]
+first = [e for e in el2 if e.get("tag", "").startswith("loop_up_1.5")
+         or (_cmd_is_15(e.get("cmd_deg")) and e.get("event") == "leg_done")]
 print("first-leg (cmd=1.5) events:", json.dumps(first[:3]))
 skipped = [e for e in el2 if e.get("event")=="leg_skipped"]
 dists = [e["dist_deg"] for e in skipped if "dist_deg" in e]
@@ -57,7 +66,7 @@ print("=== RUN #3 (stiffness ladder, clean) ===")
 print("n_samples:", len(s3))
 print("verify:", json.dumps(d3["verify"]))
 # realized yaw spread per rung vs commanded amplitude
-rungs = sorted(set(s["rung_deg"] for s in s3 if s.get("rung_deg") is not None))
+rungs = sorted({s["rung_deg"] for s in s3 if s.get("rung_deg") is not None})
 print("rungs:", rungs)
 for A in rungs:
     ys = [s["head_pose"]["yaw"] for s in s3

@@ -34,8 +34,8 @@ import urllib.request
 
 import numpy as np
 
-HOST = "192.168.1.162"
-B = "http://192.168.1.162:8000"
+HOST = os.environ.get("REACHY_LAN_HOST", "192.168.1.162")
+B = os.environ.get("REACHY_LAN_BASE_URL", "http://192.168.1.162:8000")
 HARD_CAP_DEG = 10.0
 STEP_CAP_DEG = 1.5           # the single commanded move
 CMD_DEG = 1.5                # one small yaw move from rest
@@ -47,8 +47,9 @@ STATE_FULL = (
     "&with_target_head_joints=true&with_head_joints=true"
     "&with_target_body_yaw=true&use_pose_matrix=false"
 )
+STEWART_CURRENT_PATH = "/api/motors/stewart_current"
 DRY_RUN = "--dry-run" in sys.argv
-OUT = "/tmp/opencode/phase1-exec/stiffness-out"
+OUT = os.path.expanduser("~/.local/state/reachy-calibration/stiffness-out")  # private state dir
 os.makedirs(OUT, exist_ok=True)
 
 
@@ -74,7 +75,7 @@ def yaw_rot(deg):
 # ---- (a) baseline BEFORE connecting (GET only) ----
 M_rest = head_matrix()
 base_full = get(STATE_FULL)
-base_cur = get("/api/motors/stewart_current")["currents"]
+base_cur = get(STEWART_CURRENT_PATH)["currents"]
 ant_left_rest, ant_right_rest = get("/api/state/present_antenna_joint_positions")
 ANT_REST = np.array([ant_right_rest, ant_left_rest])
 print(
@@ -93,7 +94,7 @@ def sampler():
         t = time.time()
         try:
             sf = get(STATE_FULL)
-            cur = get("/api/motors/stewart_current")["currents"]
+            cur = get(STEWART_CURRENT_PATH)["currents"]
             hp = sf.get("head_pose") or {}
             tp = sf.get("target_head_pose") or {}
             samples.append({
@@ -119,11 +120,6 @@ th.start()
 rm = None
 verify = {}
 event_log = []
-
-
-def euler_of_matrix(M):
-    # rotation part -> roll,pitch,yaw via scipy-free: use the API dict instead.
-    return None
 
 
 try:
@@ -224,7 +220,7 @@ finally:
             print("SDK_TURNOFF_ERROR", repr(e), flush=True)
     try:
         mode = get("/api/motors/status")
-        cur = get("/api/motors/stewart_current")["currents"]
+        cur = get(STEWART_CURRENT_PATH)["currents"]
         st = get("/api/daemon/status")
         hp = get("/api/state/present_head_pose")
         verify = {
