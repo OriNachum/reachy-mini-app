@@ -58,6 +58,15 @@ if [[ -f "$ENV_FILE" ]]; then
   echo "== keeping existing operator config: $ENV_FILE (NOT overwritten) =="
 elif [[ -n "$TEMPLATE" ]]; then
   cp "$TEMPLATE" "$ENV_FILE"
+  # Defensive: guarantee a trailing newline so the operator's first appended
+  # line cannot merge into the last template comment line (observed
+  # 2026-12-28: the template lacked a trailing newline; the appended
+  # REACHY_REALTIME_URL line was swallowed into a comment).
+  if [[ -n "$(tail -c 1 "$ENV_FILE")" ]]; then
+    printf '\n' >> "$ENV_FILE"
+  fi
+  # Protected env file (D3): owner-only from creation, before any secret lands.
+  chmod 600 "$ENV_FILE"
   echo "== wrote $ENV_FILE from template =="
 else
   echo "WARNING: no env template found — create $ENV_FILE by hand" >&2
