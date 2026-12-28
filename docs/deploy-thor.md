@@ -1,8 +1,10 @@
 # Deploying reachy-mini-app on Jetson Thor — operator runbook
 
-Status: assets landed 2026-12-28 (task W3). **Assets only** — the actual Thor
-install is the operator/main-agent integration step; nothing in this document
-was executed against Thor or the robot during authoring.
+Status: assets landed 2026-12-28 (task W3). **Executed** — Thor install
+(INT-2) and the first supervised session (INT-3) ran against the robot
+2026-12-28; §3.1/§6/§8 carry the measured results (runbook entries 53 in
+`phase1-integrate.md` §10). The robot side (daemon + behavior engine)
+remains untouched by this deployment.
 
 Operator directive of record: *"The app installed on Thor controlling the
 robot over wifi. The robot side or cm4 has the daemon and support side."*
@@ -45,6 +47,14 @@ wireless robot). The deployment host pin is therefore the **tailscale
 address**, `http://100.68.142.13:8000`. Fixing AP isolation is a
 router/infra item for the operator (§9) — documented, not applied here.
 
+**Update (INT-3, 2026-12-28, measured later the same day):** `curl
+http://192.168.1.162:8000/api/daemon/status` from Thor now answers
+**HTTP 200**, and gate-faithful TCP probes reach the robot's `:8443`
+from Thor on BOTH paths. The isolation posture has changed (router
+config or an earlier probe artifact — not re-litigated here); the
+configured pin stays tailscale (it is the measured-good path of record).
+Re-measure before switching the pin to the LAN alternative.
+
 ## 3. Install (idempotent)
 
 On Thor, as the operator user:
@@ -69,6 +79,39 @@ It installs **no autostart** and reads/writes **no secrets**.
 
 Re-run any time to update: the pull + `uv sync` repeat safely; the env file
 is left alone.
+
+### 3.1 Media-stack prerequisites (INT-3, measured 2026-12-28)
+
+The app's WebRTC media backend needs two system pieces that `install.sh`
+does NOT install (they are robot-stack binaries, pinned + checksummed —
+install once per host, disclosed to the operator):
+
+1. **libnice GStreamer elements** (`nicesrc`/`nicesink`, required by
+   `webrtcbin`): `sudo apt-get install -y gstreamer1.0-nice`.
+2. **`webrtcsrc`/`webrtcsink`** (gst-plugins-rs WebRTC — not in any Debian
+   suite): the vendor's prebuilt aarch64 release
+   `pollen-robotics/microduck-gst-plugins` **v3** (pinned; MANIFEST: gst-plugins-rs
+   0.15.3 + one webrtcsink patch; build scripts Apache-2.0):
+
+   ```bash
+   curl -sL -o mgp.tar.gz https://github.com/pollen-robotics/microduck-gst-plugins/releases/download/v3/microduck-gst-plugins-v3-aarch64.tar.gz
+   curl -sL -o mgp.tar.gz.sha256 https://github.com/pollen-robotics/microduck-gst-plugins/releases/download/v3/microduck-gst-plugins-v3-aarch64.tar.gz.sha256
+   sha256sum -c mgp.tar.gz.sha256   # must print OK — pin the version, verify every time
+   sudo mkdir -p /usr/local/lib/gstreamer-1.0
+   sudo tar -xzf mgp.tar.gz -C /usr/local/lib/gstreamer-1.0 --strip-components=1
+   ```
+
+   On Thor the `libgstrockchipmpp.so` was then REMOVED from the plugin dir
+   (no Rockchip SoC on Thor; it only produced a load warning).
+
+3. **`GST_PLUGIN_PATH` must point at the plugin dir** — `/usr/local/lib/
+   gstreamer-1.0` is NOT in Thor's default GStreamer scan path (measured:
+   bare `gst-inspect-1.0 webrtcsrc` fails until the env var is set). The
+   start command (§6) exports it; the SDK's own robot-side launcher does
+   the same (`daemon/app/services/wireless/launcher.sh`).
+
+Verify after install: `GST_PLUGIN_PATH=/usr/local/lib/gstreamer-1.0 gst-inspect-1.0 webrtcsrc`
+→ factory details, no warnings.
 
 ## 4. Config (the only place IPs live)
 
@@ -133,6 +176,20 @@ What *supervised posture* means:
 - Start/stop is manual and bounded: start → work → Ctrl-C → SessionFlow
   releases media exactly once (only if this session acquired).
 
+**The start command (verified working on Thor, INT-3 2026-12-28):**
+
+```bash
+cd ~/reachy-mini-app
+set -a; . ~/.config/reachy-app/reachy-app.env; set +a
+export GST_PLUGIN_PATH=/usr/local/lib/gstreamer-1.0   # §3.1 — required
+uv run python -m reachy_mini_app.main                  # foreground; Ctrl-C to stop
+```
+
+Foreground is deliberate (D4): the operator watches the first session's
+log lines. For a background supervised run, redirect to a log file and
+detach stdin (`nohup ... > session.log 2>&1 < /dev/null &`) — without
+`< /dev/null` the ssh channel hangs on the background process.
+
 ## 7. Stop / restore
 
 - Stop: Ctrl-C in the app's foreground. SessionFlow releases media exactly
@@ -161,6 +218,10 @@ torque-off unattended.
 | `state != running` | Daemon not running on the robot side — operator move on the robot; the app side cannot fix it. |
 | `backend_status.ready=false` | Observed as the at-rest resting state (T4); decide with the operator whether the engine should run at idle. |
 | `supervise.sh` reports `:8042 down` | Informational — the app simply isn't running yet (supervise is usable pre-start). |
+| `Failed to create webrtcsrc element. Is the GStreamer webrtc rust plugin installed?` | The media-stack prerequisites (§3.1) are missing on this host. Install them; the pin fix alone does not provide the plugin. |
+| `libnice elements are not available` (inside a webrtcsrc/gst error) | `gstreamer1.0-nice` missing (§3.1 item 1). |
+| `ws://127.0.0.1:8000/ws/sdk ... HTTP 404` at construction | Something ELSE listens on the host's localhost `:8000` (measured on Thor: the gateway) and fooled the SDK's TCP localhost probe. Fixed in #19: a `REACHY_APP_HOST` pin now forces network mode. If it recurs, check `main.py` still sets `app.daemon_on_localhost = False` under the pin. |
+| `audio_recorder ... nicesrc0: streaming stopped, reason not-negotiated` | Recorded INT-3 defect (receive-side pipeline; one occurrence, no retry storm, app stays healthy — `:8042` serves and supervision is green). Send chain comes up ready. Scope: the audio wave (V3), not the supervised session. |
 
 ### Sim-lane smoke alternative (no robot involved)
 
