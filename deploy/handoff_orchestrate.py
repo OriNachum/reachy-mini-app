@@ -15,7 +15,8 @@ Safety invariants (the droop lesson, locked):
 
 Usage examples::
 
-    # physical robot, operator-started session
+    # physical robot, operator-started session — the host is config-only
+    # (--physical-host or REACHY_HANDOFF_PHYSICAL_HOST; no built-in default)
     python deploy/handoff_orchestrate.py --target physical
 
     # MuJoCo sim lane (loopback daemon, no robot involvement)
@@ -54,11 +55,14 @@ GUARD_UNIT = "reachy-handoff-guard"
 GUARD_TMP = "$HOME/.local/state/reachy/handoff-guard.sh"
 ENGINE_UNIT = "reachy-runtime.service"
 
-# BY DESIGN (Sonar S1313/S5332, documented residual): the physical host is
-# a LAN robot daemon reached over plain HTTP on the local network. The IP
-# and protocol are deliberate LAN choices; both are overridable via the
-# --physical-host / --sim-host flags. Do not obfuscate.
-PHYSICAL_HOST = "http://192.168.1.162:8000"
+# Config-only physical host (operator directive 2026-12-28: "We don't
+# hardcode IP — only config"). There is NO built-in physical-host default
+# here: a physical session resolves the host from --physical-host (the
+# flag wins) or the REACHY_HANDOFF_PHYSICAL_HOST env var, and fails fast
+# if neither is set (see _resolve_physical_host). The module stays
+# importable with no env set. SIM_HOST is a loopback default, not a robot
+# address, so it intentionally stays a literal.
+PHYSICAL_HOST_ENV = "REACHY_HANDOFF_PHYSICAL_HOST"
 SIM_HOST = "http://127.0.0.1:8000"
 
 DEFAULT_HEARTBEAT_S = 60
@@ -427,9 +431,27 @@ def _restore(args, runner, state: _State) -> None:
             pass
 
 
+def _resolve_physical_host(args) -> str:
+    """Resolve the physical host from config only — no built-in default.
+
+    Operator directive 2026-12-28: "We don't hardcode IP — only config".
+    The --physical-host flag wins; otherwise the REACHY_HANDOFF_PHYSICAL_HOST
+    env var is used. With neither, a physical session fails fast here — before
+    any remote action — with an actionable error. The module stays importable
+    with no env set; resolution happens at session start only.
+    """
+    host = args.physical_host or os.environ.get(PHYSICAL_HOST_ENV)
+    if not host:
+        raise SystemExit(
+            "physical target requires a host from config: pass --physical-host "
+            f"or set {PHYSICAL_HOST_ENV}; there is no built-in default"
+        )
+    return host
+
+
 def orchestrate(args, runner) -> int:
     """One handoff session. Returns a process exit code."""
-    host = args.physical_host if args.target == "physical" else args.sim_host
+    host = _resolve_physical_host(args) if args.target == "physical" else args.sim_host
     state = _State()
     try:
         if args.target == "sim" and args.manage_sim_daemon:
@@ -450,7 +472,11 @@ def orchestrate(args, runner) -> int:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--target", choices=["physical", "sim"], default="physical")
-    p.add_argument("--physical-host", default=PHYSICAL_HOST)
+    p.add_argument(
+        "--physical-host",
+        default=None,
+        help="physical robot host, config-only (or set REACHY_HANDOFF_PHYSICAL_HOST)",
+    )
     p.add_argument("--sim-host", default=SIM_HOST)
     p.add_argument("--reachy-alias", default=REMOTE_ALIAS)
     p.add_argument("--heartbeat", type=float, default=DEFAULT_HEARTBEAT_S)

@@ -186,6 +186,14 @@ pipeline.
   **operator-started per session** — no boot autostart on core, because a
   boot autostart that stops the robot's engine on every core reboot is
   aggressive. A managed service can be added later if wanted.
+- **Physical host is config-only (operator directive, 2026-12-28):** *"We
+  don't hardcode IP — only config."* The orchestrator carries NO built-in
+  physical-host default. A physical session resolves the host from
+  `--physical-host` (the flag wins) or the `REACHY_HANDOFF_PHYSICAL_HOST`
+  env var, and fails fast if neither is set. The former hardcoded-LAN-IP
+  residual (Sonar S1313/S5332 on `deploy/handoff_orchestrate.py`) is
+  removed — not obfuscated, not suppressed. The sim lane's loopback host
+  is unaffected.
 - **D1/D2/D3/O1 from rev 1:** D1 stands (core); D2 stands (deferred);
   D3 withdrawn (no drop-in needed in this shape); O1 stands — and is now
   sharper: the runtime's spool/hat state lives on **core**; it must not

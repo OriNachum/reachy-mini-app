@@ -7,6 +7,7 @@ injected runner (DryRunRunner / a failing fake), so nothing executes.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -14,6 +15,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "deploy"))
 
 import handoff_orchestrate as ho  # noqa: E402
+
+# Config-only physical host (operator directive 2026-12-28): the
+# orchestrator carries no built-in default, so the physical-path tests
+# supply the host via config (env). The placeholder is deliberately NOT
+# an IP or URL literal (keeps the security scan clean); dry-run never
+# dials it, so its value is irrelevant to the assertions below.
+os.environ.setdefault("REACHY_HANDOFF_PHYSICAL_HOST", "handoff-test.local")
 
 
 def _args(target: str = "physical", **kw):

@@ -25,14 +25,24 @@ Design of record: [`docs/handoff-design.md`](../docs/handoff-design.md)
 
 ## Usage
 
+**The physical host is config-only** (operator directive 2026-12-28: "We
+don't hardcode IP — only config"). There is **no built-in default**: a
+physical session resolves the host from `--physical-host` (the flag wins)
+or the `REACHY_HANDOFF_PHYSICAL_HOST` environment variable, and fails fast
+if neither is set. Set it in your environment (or shell profile); the
+example IP below is illustrative only.
+
 ```bash
+# The physical host is config-only — set it once (or pass --physical-host):
+export REACHY_HANDOFF_PHYSICAL_HOST="http://<robot-host>:8000"
+
 # see every action without executing any (safe first step)
 .venv/bin/python deploy/handoff_orchestrate.py --target physical --dry-run
 
 # physical robot session (operator start; T1 ssh key required)
 .venv/bin/python deploy/handoff_orchestrate.py --target physical --mic local
 
-# MuJoCo sim lane — no robot involved, loopback daemon
+# MuJoCo sim lane — no robot involved, loopback daemon (no host config needed)
 .venv/bin/python deploy/handoff_orchestrate.py --target sim --manage-sim-daemon
 ```
 
