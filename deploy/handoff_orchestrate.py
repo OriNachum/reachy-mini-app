@@ -47,9 +47,17 @@ GUARD_SCRIPT = Path(__file__).resolve().parent / "cm4_guard.sh"
 REMOTE_ALIAS = "reachy"
 LEASE_REMOTE = "~/.local/state/reachy/handoff-lease"
 GUARD_UNIT = "reachy-handoff-guard"
-GUARD_TMP = "/tmp/reachy-handoff-guard.sh"
+# The guard script lives in the user-private XDG state dir (same place as
+# the lease) — NEVER a publicly writable directory such as /tmp: a
+# world-writable script executed via systemd-run is a race/symlink target.
+# $HOME is expanded by the remote login shell before ssh runs the command.
+GUARD_TMP = "$HOME/.local/state/reachy/handoff-guard.sh"
 ENGINE_UNIT = "reachy-runtime.service"
 
+# BY DESIGN (Sonar S1313/S5332, documented residual): the physical host is
+# a LAN robot daemon reached over plain HTTP on the local network. The IP
+# and protocol are deliberate LAN choices; both are overridable via the
+# --physical-host / --sim-host flags. Do not obfuscate.
 PHYSICAL_HOST = "http://192.168.1.162:8000"
 SIM_HOST = "http://127.0.0.1:8000"
 
@@ -100,7 +108,11 @@ class DryRunRunner:
     def ssh(
         self, command: str, timeout: float = 15.0, stdin_text: str | None = None
     ) -> subprocess.CompletedProcess:
-        self.actions.append(f"ssh: {command}")
+        # Record the interface faithfully: the timeout that would bound the
+        # call and any stdin that would be piped to it.
+        self.actions.append(f"ssh: {command} (timeout={timeout})")
+        if stdin_text is not None:
+            self.actions.append(f"ssh-stdin: {len(stdin_text)} bytes")
         if f"stop {ENGINE_UNIT}" in command and "guard" not in command:
             self.engine_active = False
         if f"start {ENGINE_UNIT}" in command:
@@ -111,7 +123,10 @@ class DryRunRunner:
     def local(
         self, command: list[str], env: dict | None = None, timeout: float = 60.0
     ) -> subprocess.CompletedProcess:
-        self.actions.append("local: " + shlex.join(command))
+        note = "local: " + shlex.join(command) + f" (timeout={timeout})"
+        if env is not None:
+            note += " [env overridden]"
+        self.actions.append(note)
         return subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
 
 
@@ -131,9 +146,7 @@ def preflight_gate(runner, base_url: str) -> bool:
 
 def write_lease(runner, meta: dict) -> bool:
     payload = json.dumps(meta)
-    cmd = (
-        f"mkdir -p ~/.local/state/reachy && " f"printf '%s' {shlex.quote(payload)} > {LEASE_REMOTE}"
-    )
+    cmd = f"mkdir -p ~/.local/state/reachy && printf '%s' {shlex.quote(payload)} > {LEASE_REMOTE}"
     return runner.ssh(cmd).returncode == 0
 
 
@@ -147,28 +160,26 @@ def remove_lease(runner) -> bool:
 
 def upload_guard(runner) -> bool:
     script = GUARD_SCRIPT.read_text()
-    cmd = f"cat > {GUARD_TMP} && chmod 700 {GUARD_TMP}"
+    cmd = f"mkdir -p $HOME/.local/state/reachy && cat > {GUARD_TMP} && chmod 700 {GUARD_TMP}"
     return runner.ssh(cmd, stdin_text=script).returncode == 0
 
 
 def start_guard(runner, stale_after_s: int) -> bool:
+    # argparse types --stale-after as int; validate again at the boundary so
+    # only a plain integer can ever reach the remote command line (S8705).
+    stale_after_s = int(stale_after_s)
+    stop_unit = f"systemctl --user stop {GUARD_UNIT}.service 2>/dev/null"
     # Reset any orphan from a previous session, then start fresh.
-    reset = (
-        f"systemctl --user stop {GUARD_UNIT}.service 2>/dev/null; "
-        f"systemctl --user reset-failed {GUARD_UNIT}.service "
-        f"2>/dev/null; true"
-    )
+    reset = f"{stop_unit}; systemctl --user reset-failed {GUARD_UNIT}.service 2>/dev/null; true"
     if runner.ssh(reset).returncode != 0:
         return False
-    start = (
-        f"systemd-run --user --unit={GUARD_UNIT} -- "
-        f"/bin/bash {GUARD_TMP} {LEASE_REMOTE} {stale_after_s}"
-    )
+    prefix = f"systemd-run --user --unit={GUARD_UNIT} -- /bin/bash"
+    start = f"{prefix} {GUARD_TMP} {LEASE_REMOTE} {stale_after_s}"
     return runner.ssh(start).returncode == 0
 
 
 def stop_guard(runner) -> bool:
-    cmd = f"systemctl --user stop {GUARD_UNIT}.service 2>/dev/null; " f"rm -f {GUARD_TMP}; true"
+    cmd = f"systemctl --user stop {GUARD_UNIT}.service 2>/dev/null; rm -f {GUARD_TMP}; true"
     return runner.ssh(cmd).returncode == 0
 
 
@@ -231,51 +242,52 @@ class Heartbeat(threading.Thread):
 # --------------------------------------------------------------------------
 
 
+class _FakeProcess:
+    """Dry-run stand-in for subprocess.Popen — nothing is ever executed.
+
+    The methods exist only for Popen interface parity, so the
+    orchestrator's real wait/terminate paths run unchanged in dry-run.
+    """
+
+    pid = 0
+    returncode = 0
+
+    def __init__(self) -> None:
+        self.terminations = 0
+        self.waits: list[float | None] = []
+
+    def poll(self) -> int:
+        """Report an already-exited child (rc=0) so a dry run never blocks."""
+        return 0
+
+    def terminate(self) -> None:
+        """Counted, not signalled: there is no real process to terminate."""
+        self.terminations += 1
+
+    def wait(self, timeout: float | None = None) -> int:
+        """Return immediately; the timeout is recorded, not waited on."""
+        self.waits.append(timeout)
+        return 0
+
+
 def _launch_runtime(host: str, mic: str | None, dry_run: bool):
     """Start the phase1 runtime as a child process (SessionFlow path)."""
+    if dry_run:
+        return _FakeProcess()
     env = dict(os.environ, REACHY_APP_HOST=host)
     if mic:
         env["PHASE1_MIC_SOURCE"] = mic
     cmd = [sys.executable, "-m", "reachy_mini_app.main"]
-    if dry_run:
-
-        class _FakeChild:
-            pid = 0
-            returncode = 0
-
-            def poll(self):
-                return 0
-
-            def terminate(self):
-                pass
-
-            def wait(self, timeout=None):
-                return 0
-
-        return _FakeChild()
     return subprocess.Popen(cmd, cwd=str(REPO_ROOT), env=env)
 
 
 def _launch_sim_daemon(dry_run: bool):
-    binary = shutil.which("reachy-mini-daemon") or str(
-        REPO_ROOT / ".venv" / "bin" / "reachy-mini-daemon"
-    )
-    cmd = [binary, "--sim", "--headless"]
+    """Sim lane: the loopback daemon. Dry run records, never launches."""
     if dry_run:
-
-        class _FakeDaemon:
-            pid = 0
-
-            def poll(self):
-                return None
-
-            def terminate(self):
-                pass
-
-            def wait(self, timeout=None):
-                return 0
-
-        return _FakeDaemon()
+        return _FakeProcess()
+    default = str(REPO_ROOT / ".venv" / "bin" / "reachy-mini-daemon")
+    binary = shutil.which("reachy-mini-daemon") or default
+    cmd = [binary, "--sim", "--headless"]
     return subprocess.Popen(cmd)
 
 
@@ -298,117 +310,134 @@ def _wait_for_port(port: int, timeout: float = 30.0) -> bool:
     return False
 
 
+class _State:
+    """Mutable session state, factored out to keep orchestrate readable."""
+
+    def __init__(self) -> None:
+        self.sim_daemon: _FakeProcess | None = None
+        self.engine_stopped = False
+        self.guard_started = False
+        self.lease_written = False
+        self.child: _FakeProcess | None = None
+        self.hb: Heartbeat | None = None
+
+
+def _log(msg: str) -> None:
+    print(f"[handoff] {msg}", flush=True)
+
+
+def _bring_sim_up(args, state: _State) -> None:
+    """Sim lane: bring the loopback daemon up BEFORE gating it."""
+    if args.dry_run or not _port_up(8000):
+        state.sim_daemon = _launch_sim_daemon(args.dry_run)
+        _log("sim daemon launched")
+        if not args.dry_run:
+            _wait_for_port(8000)
+
+
+def _acquire_remote_state(runner, args, host: str, state: _State) -> bool:
+    """The droop-lesson order: lease FIRST, then guard, then engine stop."""
+    meta = {
+        "pid": os.getpid(),
+        "host": socket.gethostname(),
+        "start": time.time(),
+        "target": host,
+    }
+    if not write_lease(runner, meta):
+        _log("lease write FAILED — aborting (engine untouched)")
+        return False
+    state.lease_written = True
+    if not upload_guard(runner) or not start_guard(runner, args.stale_after):
+        _log("guard start FAILED — aborting (engine untouched)")
+        return False
+    state.guard_started = True
+    if not stop_engine(runner):
+        _log("engine stop FAILED — restoring nothing to restore")
+        return False
+    state.engine_stopped = True
+    if engine_is_active(runner):
+        _log("engine still active after stop — aborting")
+        return False
+    return True
+
+
+def _begin_session(args, runner, host: str, state: _State) -> int | None:
+    """Preflight gate, remote state (physical), runtime child, heartbeat.
+
+    Returns an exit code when the session aborts before the wait loop,
+    else None.
+    """
+    if not preflight_gate(runner, host):
+        _log(f"preflight gate FAILED for {host} — aborting (no state changed)")
+        return 1
+    _log(f"preflight gate OK for {host}")
+    if args.target == "physical" and not _acquire_remote_state(runner, args, host, state):
+        return 1
+    state.child = _launch_runtime(host, args.mic, args.dry_run)
+    _log(f"runtime launched (pid={state.child.pid})")
+    if args.target == "physical":
+        state.hb = Heartbeat(runner, args.heartbeat)
+        state.hb.start()
+    return None
+
+
+def _watch_session(state: _State) -> int:
+    """Wait for the runtime child; watchdog on heartbeat trip (fail-safe)."""
+    while True:
+        if state.hb is not None and state.hb.tripped.is_set():
+            _log("heartbeat tripped — killing runtime (fail-safe)")
+            state.child.terminate()
+            break
+        if state.child.poll() is not None:
+            break
+        time.sleep(1)
+    rc = state.child.wait() if hasattr(state.child, "wait") else 0
+    _log(f"runtime exited rc={rc}")
+    return rc if isinstance(rc, int) else 0
+
+
+def _restore(args, runner, state: _State) -> None:
+    """Guaranteed restore path — every exit goes through here."""
+    if state.hb is not None:
+        state.hb.halt()
+    if args.target == "physical":
+        if state.engine_stopped:
+            ok = restore_engine(runner)
+            _log(f"engine restore: {'OK' if ok else 'FAILED'}")
+            if not engine_is_active(runner):
+                warn = "WARNING: engine not active after restore — "
+                warn += "the guard backstop should re-hold; check the robot"
+                _log(warn)
+        if state.guard_started:
+            stop_guard(runner)
+        if state.lease_written:
+            remove_lease(runner)
+    if state.sim_daemon is not None:
+        state.sim_daemon.terminate()
+        try:
+            state.sim_daemon.wait(timeout=10)
+        except Exception:
+            pass
+
+
 def orchestrate(args, runner) -> int:
     """One handoff session. Returns a process exit code."""
-    if args.target == "physical":
-        host = args.physical_host
-    else:
-        host = args.sim_host
-
-    def log(msg):
-        print(f"[handoff] {msg}", flush=True)
-
-    sim_daemon = None
-    engine_stopped = False
-    guard_started = False
-    lease_written = False
-    child = None
-    hb = None
-
+    host = args.physical_host if args.target == "physical" else args.sim_host
+    state = _State()
     try:
-        # sim lane: bring the loopback daemon up BEFORE gating it.
         if args.target == "sim" and args.manage_sim_daemon:
-            if args.dry_run or not _port_up(8000):
-                sim_daemon = _launch_sim_daemon(args.dry_run)
-                log("sim daemon launched")
-                if not args.dry_run:
-                    _wait_for_port(8000)
-
-        # 0. preflight: gate the target daemon before touching anything.
-        if not preflight_gate(runner, host):
-            log(f"preflight gate FAILED for {host} — aborting (no state " f"changed)")
-            return 1
-        log(f"preflight gate OK for {host}")
-
-        if args.target == "physical":
-            # 1. lease FIRST (before the engine is ever stopped)
-            meta = {
-                "pid": os.getpid(),
-                "host": socket.gethostname(),
-                "start": time.time(),
-                "target": host,
-            }
-            if not write_lease(runner, meta):
-                log("lease write FAILED — aborting (engine untouched)")
-                return 1
-            lease_written = True
-
-            # 2. transient guard
-            if not upload_guard(runner) or not start_guard(runner, args.stale_after):
-                log("guard start FAILED — aborting (engine untouched)")
-                return 1
-            guard_started = True
-
-            # 3. stop the engine (graceful: SDK cleanup on SIGTERM)
-            if not stop_engine(runner):
-                log("engine stop FAILED — restoring nothing to restore")
-                return 1
-            engine_stopped = True
-            if engine_is_active(runner):
-                log("engine still active after stop — aborting")
-                return 1
-
-        # 4. runtime child (SessionFlow path)
-        child = _launch_runtime(host, args.mic, args.dry_run)
-        log(f"runtime launched (pid={child.pid})")
-
-        # 5. heartbeat (physical only)
-        if args.target == "physical":
-            hb = Heartbeat(runner, args.heartbeat)
-            hb.start()
-
-        # 6. wait; watchdog on heartbeat trip
-        while True:
-            if hb is not None and hb.tripped.is_set():
-                log("heartbeat tripped — killing runtime (fail-safe)")
-                child.terminate()
-                break
-            if child.poll() is not None:
-                break
-            time.sleep(1)
-
-        rc = child.wait() if hasattr(child, "wait") else 0
-        log(f"runtime exited rc={rc}")
-        return rc if isinstance(rc, int) else 0
-
+            _bring_sim_up(args, state)
+        abort = _begin_session(args, runner, host, state)
+        if abort is not None:
+            return abort
+        return _watch_session(state)
     except KeyboardInterrupt:
-        log("interrupted — restoring")
-        if child is not None:
-            child.terminate()
+        _log("interrupted — restoring")
+        if state.child is not None:
+            state.child.terminate()
         return 130
     finally:
-        # 7. guaranteed restore path — every exit goes through here.
-        if hb is not None:
-            hb.halt()
-        if args.target == "physical":
-            if engine_stopped:
-                ok = restore_engine(runner)
-                log(f"engine restore: {'OK' if ok else 'FAILED'}")
-                if not engine_is_active(runner):
-                    log(
-                        "WARNING: engine not active after restore — the "
-                        "guard backstop should re-hold; check the robot"
-                    )
-            if guard_started:
-                stop_guard(runner)
-            if lease_written:
-                remove_lease(runner)
-        if sim_daemon is not None:
-            sim_daemon.terminate()
-            try:
-                sim_daemon.wait(timeout=10)
-            except Exception:
-                pass
+        _restore(args, runner, state)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -422,7 +451,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--mic",
         default=None,
-        help="PHASE1_MIC_SOURCE (e.g. 'local' on core); " "unset leaves speech input unconfigured",
+        help="PHASE1_MIC_SOURCE (e.g. 'local' on core); unset leaves speech input unconfigured",
     )
     p.add_argument(
         "--manage-sim-daemon",

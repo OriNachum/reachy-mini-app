@@ -42,8 +42,9 @@ Tunables: `--heartbeat 60` (seconds between lease touches),
 ## What this does NOT do
 
 - No boot autostart anywhere (operator-started per session — D4).
-- No code delivery to the CM4 (the guard is uploaded to `/tmp` per
-  session and removed after; nothing is installed or enabled on the robot).
+- No code delivery to the CM4 (the guard is uploaded per session to the
+  user-private state dir `~/.local/state/reachy/`, never `/tmp`, and is
+  removed after; nothing is installed or enabled on the robot).
 - No motion: the runtime child owns all motor behavior (SessionFlow +
   the phase1 motion discipline); the orchestrator only manages which
   controller exists.
