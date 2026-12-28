@@ -204,6 +204,14 @@ if __name__ == "__main__":
             # ran against the mDNS default, which does not resolve from a
             # remote unit, and the Thor supervised session aborted there.
             host, port, base_url = parse_host_pin(pin)
+            # The SDK's localhost detection is a raw TCP probe of
+            # 127.0.0.1:8000 (apps/app.py _check_daemon_on_localhost). On a
+            # machine where something ELSE listens on :8000 — measured on
+            # Thor: the gateway — it reports True and wrapped_run forces
+            # "localhost_only", dialing the wrong server (ws://127.0.0.1:
+            # 8000/ws/sdk → HTTP 404). The pin is authoritative: when a pin
+            # is set, the daemon is by definition not on localhost.
+            app.daemon_on_localhost = False
             flow = SessionFlow(host=host, base_url=base_url)
             try:
                 flow.prepare()
