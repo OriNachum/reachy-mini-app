@@ -17,7 +17,11 @@ from reachy_mini_app.phase1.features import (
     resolve_features,
 )
 from reachy_mini_app.phase1.pipeline import SpoolPipeline
-from reachy_mini_app.phase1.session import SessionFlow, SessionFlowError
+from reachy_mini_app.phase1.session import (
+    SessionFlow,
+    SessionFlowError,
+    base_url_for_host,
+)
 
 LOG = logging.getLogger(__name__)
 
@@ -191,8 +195,11 @@ if __name__ == "__main__":
             # raise KeyError), then construct with the decided explicit media
             # backend + host pin. Release on shutdown happens exactly once, and
             # only if this session acquired. Without the pin the path below is
-            # the unchanged SDK default.
-            flow = SessionFlow(host=host)
+            # the unchanged SDK default. The pin also feeds the gate/state/
+            # acquire HTTP path via base_url_for_host (INT-3: without it the
+            # gate ran against the mDNS default, which does not resolve from
+            # a remote unit — the Thor supervised session aborted there).
+            flow = SessionFlow(host=host, base_url=base_url_for_host(host))
             try:
                 flow.prepare()
                 flow.wait_for_producer()

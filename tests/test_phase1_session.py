@@ -4,10 +4,37 @@ Mocks only: no network, no daemon, no state-changing calls. Every injectable
 of SessionFlow is a plain callable; these tests replace them with
 recording stubs.
 """
+
 import unittest
 from unittest import mock
 
-from reachy_mini_app.phase1.session import SessionFlow, SessionFlowError
+from reachy_mini_app.phase1.session import (
+    SessionFlow,
+    SessionFlowError,
+    base_url_for_host,
+)
+
+
+class BaseUrlForHostTest(unittest.TestCase):
+    """INT-3 fix: the pin must feed the gate/state/acquire HTTP path."""
+
+    def test_pin_replaces_host_and_keeps_fixed_port(self):
+        self.assertEqual(base_url_for_host("100.68.142.13"), "http://100.68.142.13:8000")
+        self.assertEqual(base_url_for_host("robot.local"), "http://robot.local:8000")
+
+    def test_flow_with_pinned_base_url_gates_against_the_pin(self):
+        gate_urls = []
+        flow = SessionFlow(
+            host="robot.local",
+            base_url=base_url_for_host("robot.local"),
+            gate_runner=lambda url: gate_urls.append(url) or False,
+            state_reader=mock.Mock(return_value={"media_released": True}),
+            acquire=mock.Mock(return_value=True),
+            app_factory=RecordingFactory(),
+        )
+        with self.assertRaises(SessionFlowError):
+            flow.prepare()
+        self.assertEqual(gate_urls, ["http://robot.local:8000"])
 
 
 class RecordingFactory:
@@ -162,9 +189,7 @@ class ConstructionTest(unittest.TestCase):
         )
         flow.prepare()
         flow.launch()
-        self.assertEqual(
-            factory.calls, [{"media_backend": "webrtc", "host": "robot.local"}]
-        )
+        self.assertEqual(factory.calls, [{"media_backend": "webrtc", "host": "robot.local"}])
 
     def test_launch_before_prepare_raises(self):
         flow = SessionFlow(
