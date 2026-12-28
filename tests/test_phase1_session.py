@@ -11,22 +11,38 @@ from unittest import mock
 from reachy_mini_app.phase1.session import (
     SessionFlow,
     SessionFlowError,
-    base_url_for_host,
+    parse_host_pin,
 )
 
 
-class BaseUrlForHostTest(unittest.TestCase):
-    """INT-3 fix: the pin must feed the gate/state/acquire HTTP path."""
+class ParseHostPinTest(unittest.TestCase):
+    """INT-3 fix: the pin must normalize into SDK-ready bare host + port
+    and feed the gate/state/acquire HTTP path."""
 
-    def test_pin_replaces_host_and_keeps_fixed_port(self):
-        self.assertEqual(base_url_for_host("100.68.142.13"), "http://100.68.142.13:8000")
-        self.assertEqual(base_url_for_host("robot.local"), "http://robot.local:8000")
+    def test_url_shape(self):
+        self.assertEqual(
+            parse_host_pin("http://100.68.142.13:8000"),
+            ("100.68.142.13", 8000, "http://100.68.142.13:8000"),
+        )
+
+    def test_bare_host_defaults_to_fixed_port(self):
+        self.assertEqual(
+            parse_host_pin("robot.local"),
+            ("robot.local", 8000, "http://robot.local:8000"),
+        )
+
+    def test_host_port_pair(self):
+        self.assertEqual(
+            parse_host_pin("192.168.1.162:8000"),
+            ("192.168.1.162", 8000, "http://192.168.1.162:8000"),
+        )
 
     def test_flow_with_pinned_base_url_gates_against_the_pin(self):
         gate_urls = []
+        _host, _port, base_url = parse_host_pin("http://robot.local:8000")
         flow = SessionFlow(
             host="robot.local",
-            base_url=base_url_for_host("robot.local"),
+            base_url=base_url,
             gate_runner=lambda url: gate_urls.append(url) or False,
             state_reader=mock.Mock(return_value={"media_released": True}),
             acquire=mock.Mock(return_value=True),

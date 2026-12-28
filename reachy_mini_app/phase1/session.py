@@ -53,6 +53,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlparse
 from typing import Callable
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -62,17 +63,22 @@ DAEMON_HTTP_PORT = 8000
 DEFAULT_MEDIA_BACKEND = "webrtc"
 
 
-def base_url_for_host(host: str) -> str:
-    """HTTP base URL for a pinned daemon host.
+def parse_host_pin(pin: str) -> tuple[str, int, str]:
+    """Normalize a ``REACHY_APP_HOST`` pin into ``(host, port, base_url)``.
 
-    ``REACHY_APP_HOST`` pins the unit, but until INT-3 the T3 gate and the
-    state/acquire reads still ran against ``SessionFlow``'s mDNS default,
-    which does not resolve from a remote machine (2026-12-28: the Thor
-    supervised session aborted at the gate against ``reachy-mini.local``).
-    The daemon's HTTP port is the fixed 8000 (the port ``DEFAULT_BASE_URL``
-    uses); the pin replaces only the host.
+    Accepts the shapes seen in deploy templates and hand-set environments:
+    a bare hostname/IP (``robot.local``, ``100.68.142.13``), a ``host:port``
+    pair, or a full ``http(s)://host:port`` URL. ``host`` is the BARE host —
+    the SDK constructor expects "Hostname or IP of the daemon"
+    (reachy_mini.py:88), not a URL — and ``base_url`` is the HTTP base for
+    the gate/state/acquire path (INT-3, 2026-12-28: the pin must feed that
+    path too, or the T3 gate runs against the unresolvable mDNS default).
+    An absent port means the fixed daemon port 8000.
     """
-    return f"http://{host}:{DAEMON_HTTP_PORT}"
+    parsed = urlparse(pin if "://" in pin else f"//{pin}")
+    host = parsed.hostname or ""
+    port = parsed.port or DAEMON_HTTP_PORT
+    return host, port, f"http://{host}:{port}"
 
 
 # Producer-readiness wait (wave-2 finding). A fresh acquire brings the

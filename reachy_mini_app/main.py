@@ -20,7 +20,7 @@ from reachy_mini_app.phase1.pipeline import SpoolPipeline
 from reachy_mini_app.phase1.session import (
     SessionFlow,
     SessionFlowError,
-    base_url_for_host,
+    parse_host_pin,
 )
 
 LOG = logging.getLogger(__name__)
@@ -185,8 +185,12 @@ if __name__ == "__main__":
     try:
         # If REACHY_APP_HOST is set, pin the app to a remote daemon host;
         # otherwise leave the SDK default behavior untouched (on-robot use).
-        host = os.environ.get("REACHY_APP_HOST")
-        if host:
+        # The pin may be a bare host, a host:port pair, or a full URL (the
+        # shape the deploy template documents); parse_host_pin normalizes
+        # all three into the bare host + port the SDK expects plus the HTTP
+        # base the gate/state/acquire path uses.
+        pin = os.environ.get("REACHY_APP_HOST")
+        if pin:
             # Phase-1 session flow (B6a): run the T3 health gate, read daemon
             # state, acquire media if the unit is at rest (bounded to one
             # call), wait for the daemon's reachymini media producer to
@@ -195,11 +199,12 @@ if __name__ == "__main__":
             # raise KeyError), then construct with the decided explicit media
             # backend + host pin. Release on shutdown happens exactly once, and
             # only if this session acquired. Without the pin the path below is
-            # the unchanged SDK default. The pin also feeds the gate/state/
-            # acquire HTTP path via base_url_for_host (INT-3: without it the
-            # gate ran against the mDNS default, which does not resolve from
-            # a remote unit — the Thor supervised session aborted there).
-            flow = SessionFlow(host=host, base_url=base_url_for_host(host))
+            # the unchanged SDK default. INT-3 (2026-12-28): the pin must also
+            # feed the gate/state/acquire HTTP path — before the fix the gate
+            # ran against the mDNS default, which does not resolve from a
+            # remote unit, and the Thor supervised session aborted there.
+            host, port, base_url = parse_host_pin(pin)
+            flow = SessionFlow(host=host, base_url=base_url)
             try:
                 flow.prepare()
                 flow.wait_for_producer()
@@ -208,7 +213,7 @@ if __name__ == "__main__":
                 sys.exit(1)
             app.media_backend = flow.media_backend
             try:
-                app.wrapped_run(host=host)
+                app.wrapped_run(host=host, port=port)
             finally:
                 flow.shutdown()
         else:
