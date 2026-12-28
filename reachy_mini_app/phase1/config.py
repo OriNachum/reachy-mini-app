@@ -22,7 +22,10 @@ ENV_MIC_SOURCE = "PHASE1_MIC_SOURCE"
 ENV_SPOOL_DIR = "PHASE1_SPOOL_DIR"
 ENV_HAT_DIR = "PHASE1_HAT_DIR"
 
+ENV_VISION_BACKEND = "PHASE1_VISION_BACKEND"
+
 DEFAULT_MIC_SOURCE = "none"
+DEFAULT_VISION_SAMPLE_HZ = 0.2
 
 
 @dataclass(frozen=True)
@@ -33,6 +36,12 @@ class Phase1Config:
     REACHY_REALTIME_API_KEY (D3); ``realtime_api_key`` is the value or
     None when unset — an empty-string value is present, stored verbatim,
     and never coerced away. The key value must never be logged or printed.
+
+    ``vision_url`` records env PRESENCE of PHASE1_VISION_BACKEND (the
+    vision gateway backend); only unset falls through to None.
+    ``vision_api_key_is_set`` records env PRESENCE of
+    REACHY_REALTIME_API_KEY — the bearer source is the realtime key, i.e.
+    documented reuse of the same gateway, never a separate secret.
     """
 
     realtime_url: str | None
@@ -42,6 +51,8 @@ class Phase1Config:
     mic_source: str
     spool_dir: str | None
     hat_dir: str | None
+    vision_url: str | None = None
+    vision_api_key_is_set: bool = False
 
 
 def resolve(env: Mapping[str, str] | None = None) -> Phase1Config:
@@ -59,6 +70,9 @@ def resolve(env: Mapping[str, str] | None = None) -> Phase1Config:
 
     mic = e[ENV_MIC_SOURCE] if ENV_MIC_SOURCE in e else DEFAULT_MIC_SOURCE
 
+    vision_url = e.get(ENV_VISION_BACKEND)
+    vision_api_key_is_set = key_present  # bearer source = same gateway key
+
     return Phase1Config(
         realtime_url=e.get(ENV_REALTIME_URL),
         realtime_api_key=key_value,
@@ -67,4 +81,6 @@ def resolve(env: Mapping[str, str] | None = None) -> Phase1Config:
         mic_source=mic,
         spool_dir=e.get(ENV_SPOOL_DIR),
         hat_dir=e.get(ENV_HAT_DIR),
+        vision_url=vision_url,
+        vision_api_key_is_set=vision_api_key_is_set,
     )

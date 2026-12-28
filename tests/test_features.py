@@ -230,7 +230,21 @@ class TestPhase1StatusFeatures(unittest.TestCase):
         self.assertIsNone(returned)  # no pipeline, no threads
 
         body = TestClient(app).get("/phase1/status").json()
-        self.assertEqual(body, {"phase1": "not configured", "features": ALL_OFF})
+        self.assertEqual(
+            body,
+            {
+                "phase1": "not configured",
+                "features": ALL_OFF,
+                "vision": {
+                    "enabled": False,
+                    "backend_set": False,
+                    "sample_hz": 0.2,
+                    "last_outcome": None,
+                    "last_failure": None,
+                    "observations_count": 0,
+                },
+            },
+        )
 
 
 if __name__ == "__main__":
