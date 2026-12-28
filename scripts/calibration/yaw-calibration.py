@@ -42,12 +42,32 @@ import sys
 import threading
 import time
 import urllib.request
+from urllib.parse import urlparse
 
 import numpy as np
 
-# mDNS .local does not resolve from this host; use the IP (env-overridable)
-HOST = os.environ.get("REACHY_LAN_HOST", "192.168.1.162")
-B = os.environ.get("REACHY_LAN_BASE_URL", "http://192.168.1.162:8000")
+# Config-only: the daemon base URL is REQUIRED env config; the host is
+# derived from it (mDNS .local may not resolve — whatever host the config
+# names is what gets used; no literal defaults anywhere).
+
+
+def _require_base_url():
+    base = os.environ.get("REACHY_LAN_BASE_URL", "").strip()
+    if not base:
+        raise SystemExit(
+            "REACHY_LAN_BASE_URL is not set — configure the robot daemon "
+            "base URL in the environment before running this script"
+        )
+    return base
+
+
+B = _require_base_url()
+HOST = urlparse(B).hostname  # derived from the same config; no literal default
+if not HOST:
+    raise SystemExit(
+        "REACHY_LAN_BASE_URL must include the robot daemon host — "
+        "configure it in the environment before running this script"
+    )
 HARD_CAP_DEG = 10.0          # absolute per-move cap
 STEP_CAP_DEG = 1.5           # every commanded leg <= this
 DRIFT_MARGIN_DEG = 0.3       # assert current->target <= STEP_CAP + margin

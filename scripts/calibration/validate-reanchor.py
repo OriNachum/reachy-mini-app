@@ -15,7 +15,19 @@ import urllib.request
 
 import numpy as np
 
-B = os.environ.get("REACHY_LAN_BASE_URL", "http://192.168.1.162:8000")
+
+def _require_base_url():
+    """Config-only: the daemon base URL is REQUIRED env config, no defaults."""
+    base = os.environ.get("REACHY_LAN_BASE_URL", "").strip()
+    if not base:
+        raise SystemExit(
+            "REACHY_LAN_BASE_URL is not set — configure the robot daemon "
+            "base URL in the environment before running this script"
+        )
+    return base
+
+
+B = _require_base_url()
 
 
 def get(path):

@@ -27,6 +27,29 @@ Motion discipline enforced by all scripts: ≤10° per move (calibration steps
 finally-guaranteed restore + `disable_motors()`, SDK turn-off
 (`media_manager.close()` + `client.disconnect()`), never a hard shutdown.
 
+## Configuration — REQUIRED, no defaults (operator directive: config-only)
+
+The network scripts (`yaw-calibration.py`, `stiffness-ladder.py`,
+`validate-reanchor.py`, `diag-single-goto.py`) read the robot daemon base
+URL from the environment. There are NO hardcoded IP/URL defaults anywhere
+in the scripts — unset config fails fast at startup with an actionable
+error. The SDK host is derived from the same config (no second variable).
+
+| Env var | Meaning | Default |
+|---|---|---|
+| `REACHY_LAN_BASE_URL` | Full robot daemon base URL | REQUIRED — none |
+
+Example (2026-12-27 runs used the CM4 daemon at `http://192.168.1.162:8000`;
+substitute your robot's current address — never bake it into code):
+
+```bash
+export REACHY_LAN_BASE_URL="http://192.168.1.162:8000"
+python scripts/calibration/yaw-calibration.py
+```
+
+The offline scripts (`recompute-runs.py`, `validate-guard.py`) never touch
+the network and require no configuration.
+
 ## Evidence files
 
 | File | Run | Contents |

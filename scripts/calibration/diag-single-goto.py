@@ -31,11 +31,29 @@ import sys
 import threading
 import time
 import urllib.request
+from urllib.parse import urlparse
 
 import numpy as np
 
-HOST = os.environ.get("REACHY_LAN_HOST", "192.168.1.162")
-B = os.environ.get("REACHY_LAN_BASE_URL", "http://192.168.1.162:8000")
+
+def _require_base_url():
+    """Config-only: the daemon base URL is REQUIRED env config, no defaults."""
+    base = os.environ.get("REACHY_LAN_BASE_URL", "").strip()
+    if not base:
+        raise SystemExit(
+            "REACHY_LAN_BASE_URL is not set — configure the robot daemon "
+            "base URL in the environment before running this script"
+        )
+    return base
+
+
+B = _require_base_url()
+HOST = urlparse(B).hostname  # derived from the same config; no literal default
+if not HOST:
+    raise SystemExit(
+        "REACHY_LAN_BASE_URL must include the robot daemon host — "
+        "configure it in the environment before running this script"
+    )
 HARD_CAP_DEG = 10.0
 STEP_CAP_DEG = 1.5           # the single commanded move
 CMD_DEG = 1.5                # one small yaw move from rest
