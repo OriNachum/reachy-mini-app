@@ -22,7 +22,7 @@ POLL_S=15
 while true; do
     sleep "$POLL_S"
 
-    if [ ! -e "$LEASE" ]; then
+    if [[ ! -e "$LEASE" ]]; then
         # Lease gone = the orchestrator ended the session cleanly.
         exit 0
     fi
@@ -31,7 +31,7 @@ while true; do
     mtime=$(stat -c %Y "$LEASE" 2>/dev/null || echo 0)
     age=$(( now - mtime ))
 
-    if [ "$age" -gt "$STALE_AFTER" ]; then
+    if [[ "$age" -gt "$STALE_AFTER" ]]; then
         echo "reachy-handoff-guard: lease stale (${age}s > ${STALE_AFTER}s) — restoring reachy-runtime" >&2
         systemctl --user start reachy-runtime.service
         rm -f "$LEASE"
