@@ -5,10 +5,12 @@ motion, NO live unit interaction. The dry-run invariant is asserted here:
 a validated proposal produces ONLY a dry-run record; a mock daemon-issuer
 records calls and stays empty; ``execute()`` always raises (Phase-4-gated).
 """
+
 import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from reachy_mini_app.phase1.config import Phase1Config
 from reachy_mini_app.phase1.pipeline import (
@@ -150,9 +152,7 @@ class TestSpoolPipelineDryRun(unittest.TestCase):
 
     def test_abstain_proposal_writes_named_outcome_record(self):
         bridge = ValidationBridge(confidence_floor=0.5)
-        pipeline, sink = make_pipeline(
-            [make_proposal("p-weak", ABSTAIN_DECISION)], bridge=bridge
-        )
+        pipeline, sink = make_pipeline([make_proposal("p-weak", ABSTAIN_DECISION)], bridge=bridge)
         pipeline.run_once()
 
         rec = sink.records[0]
@@ -195,9 +195,7 @@ class TestSpoolPipelineDryRun(unittest.TestCase):
         written = pipeline.run_once()
 
         self.assertEqual(len(written), 3)
-        self.assertEqual(
-            [r["proposal_id"] for r in sink.records], ["p-ok", "p-bad", "p-weak"]
-        )
+        self.assertEqual([r["proposal_id"] for r in sink.records], ["p-ok", "p-bad", "p-weak"])
         self.assertEqual(pipeline.counts, {"ok": 1, "reject": 1, "abstain": 1})
         self.assertEqual(pipeline.proposals_seen, 3)
         self.assertEqual(sink.records[0]["status"], DRY_RUN_STATUS)
@@ -262,7 +260,8 @@ class TestPhase1Routes(unittest.TestCase):
         app = FastAPI()
         pipeline, _ = make_pipeline([make_proposal("p-ok", OK_DECISION)])
         returned = main_mod.register_phase1_routes(
-            app, make_cfg("/tmp/unused-by-mocks-spool-dir"),
+            app,
+            make_cfg("/tmp/unused-by-mocks-spool-dir"),
             pipeline_factory=lambda cfg: pipeline,
         )
         self.assertIs(returned, pipeline)
@@ -287,14 +286,20 @@ class TestPhase1Routes(unittest.TestCase):
 
     def test_routes_unconfigured(self):
         app = FastAPI()
-        returned = main_mod.register_phase1_routes(app, make_cfg(None))
+        # W1 contract: the unconfigured status shape gains "features". Pin
+        # the environment so default resolution is deterministic (all off).
+        with mock.patch.dict(os.environ, {}, clear=True):
+            returned = main_mod.register_phase1_routes(app, make_cfg(None))
         self.assertIsNone(returned)  # no pipeline, no threads
 
         client = TestClient(app)
-        self.assertEqual(client.get("/phase1/status").json(), {"phase1": "not configured"})
+        body = client.get("/phase1/status").json()
+        self.assertEqual(body["phase1"], "not configured")
         self.assertEqual(
-            client.post("/phase1/mute").json(), {"phase1": "not configured"}
+            body["features"],
+            {"vision": "off", "lora_adapters": "off", "demo_motion": "off"},
         )
+        self.assertEqual(client.post("/phase1/mute").json(), {"phase1": "not configured"})
 
 
 if __name__ == "__main__":
