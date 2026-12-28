@@ -145,9 +145,10 @@ def preflight_gate(runner, base_url: str) -> bool:
 
 
 def write_lease(runner, meta: dict) -> bool:
-    payload = json.dumps(meta)
-    cmd = f"mkdir -p ~/.local/state/reachy && printf '%s' {shlex.quote(payload)} > {LEASE_REMOTE}"
-    return runner.ssh(cmd).returncode == 0
+    # The payload travels over stdin, so the remote command string contains
+    # ONLY constants — no runtime value can reach the remote command line.
+    cmd = f"mkdir -p ~/.local/state/reachy && cat > {LEASE_REMOTE}"
+    return runner.ssh(cmd, stdin_text=json.dumps(meta)).returncode == 0
 
 
 def touch_lease(runner) -> bool:
@@ -396,18 +397,24 @@ def _watch_session(state: _State) -> int:
     return rc if isinstance(rc, int) else 0
 
 
+def _restore_engine(runner, state: _State) -> None:
+    """Restore the engine if this session stopped it (the droop lesson)."""
+    if not state.engine_stopped:
+        return
+    ok = restore_engine(runner)
+    _log(f"engine restore: {'OK' if ok else 'FAILED'}")
+    if not engine_is_active(runner):
+        warn = "WARNING: engine not active after restore — "
+        warn += "the guard backstop should re-hold; check the robot"
+        _log(warn)
+
+
 def _restore(args, runner, state: _State) -> None:
     """Guaranteed restore path — every exit goes through here."""
     if state.hb is not None:
         state.hb.halt()
     if args.target == "physical":
-        if state.engine_stopped:
-            ok = restore_engine(runner)
-            _log(f"engine restore: {'OK' if ok else 'FAILED'}")
-            if not engine_is_active(runner):
-                warn = "WARNING: engine not active after restore — "
-                warn += "the guard backstop should re-hold; check the robot"
-                _log(warn)
+        _restore_engine(runner, state)
         if state.guard_started:
             stop_guard(runner)
         if state.lease_written:
