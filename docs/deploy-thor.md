@@ -79,7 +79,8 @@ is left alone.
   pin. The LAN alternative `http://192.168.1.162:8000` ships **commented**,
   to be switched on only once AP client isolation is fixed.
 - `REACHY_REALTIME_URL` — commented placeholder (`wss://…`); the operator
-  fills in their gateway.
+  fills in their gateway. Measured on Thor (2026-12-28, §10 entry 45): the
+  gateway runs on this host → set `REACHY_REALTIME_URL=ws://localhost:8000`.
 - `REACHY_REALTIME_API_KEY` — **protected (D3)**: never in the template,
   never committed, never printed. Operator sets it in the local uncommitted
   env file only; the runtime reads it by env presence and never logs it.
