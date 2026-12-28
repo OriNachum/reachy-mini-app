@@ -58,7 +58,22 @@ from typing import Callable
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_GATE_SCRIPT = REPO_ROOT / "scripts" / "unit_health.py"
 DEFAULT_BASE_URL = "http://reachy-mini.local:8000"
+DAEMON_HTTP_PORT = 8000
 DEFAULT_MEDIA_BACKEND = "webrtc"
+
+
+def base_url_for_host(host: str) -> str:
+    """HTTP base URL for a pinned daemon host.
+
+    ``REACHY_APP_HOST`` pins the unit, but until INT-3 the T3 gate and the
+    state/acquire reads still ran against ``SessionFlow``'s mDNS default,
+    which does not resolve from a remote machine (2026-12-28: the Thor
+    supervised session aborted at the gate against ``reachy-mini.local``).
+    The daemon's HTTP port is the fixed 8000 (the port ``DEFAULT_BASE_URL``
+    uses); the pin replaces only the host.
+    """
+    return f"http://{host}:{DAEMON_HTTP_PORT}"
+
 
 # Producer-readiness wait (wave-2 finding). A fresh acquire brings the
 # signalling server's :8443 TCP listen up within ~0.004 s, but the daemon's
