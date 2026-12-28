@@ -3,6 +3,7 @@ import os
 import sys
 import threading
 import time
+from typing import Any
 
 import numpy as np
 from pydantic import BaseModel
@@ -22,6 +23,12 @@ from reachy_mini_app.phase1.session import (
     SessionFlowError,
     parse_host_pin,
 )
+from reachy_mini_app.phase1.vision import (
+    DEFAULT_SAMPLE_HZ,
+    SdkFrameSource,
+    VisionClient,
+    VisionWorker,
+)
 
 LOG = logging.getLogger(__name__)
 
@@ -31,7 +38,9 @@ SCAFFOLD_YAW_AMPLITUDE_DEG = 30.0
 SCAFFOLD_ANTENNA_AMPLITUDE_DEG = 25.0
 
 
-def register_phase1_routes(settings_app, cfg, pipeline_factory=None, features=None):
+def register_phase1_routes(
+    settings_app, cfg, pipeline_factory=None, features=None, vision_snapshot=None
+):
     """Wire the phase1 spool pipeline onto the settings app (B5).
 
     If cfg.spool_dir is set: build a SpoolPipeline, start its watcher
@@ -46,10 +55,22 @@ def register_phase1_routes(settings_app, cfg, pipeline_factory=None, features=No
     ``features`` (W1 feature toggles) defaults to ``resolve_features()``
     from the environment; GET /phase1/status surfaces them as "features"
     on BOTH the configured and the unconfigured shape.
+
+    ``vision_snapshot`` is an optional callable ``() -> dict | None`` that
+    returns the vision status block (built from the started VisionWorker, or
+    a disabled block when vision is off). When provided, GET /phase1/status
+    also carries a "vision" block
+    ``{enabled, backend_set, sample_hz, last_outcome, last_failure?,
+    observations_count}`` — values only, no key, no URLs with IPs.
     """
     factory = pipeline_factory if pipeline_factory is not None else SpoolPipeline
     if features is None:
         features = resolve_features()
+
+    def vision_block() -> dict | None:
+        block = vision_snapshot() if vision_snapshot is not None else None
+        return block if block is not None else _disabled_vision_block()
+
     if cfg.spool_dir:
         pipeline = factory(cfg)
         pipeline.start()
@@ -59,7 +80,7 @@ def register_phase1_routes(settings_app, cfg, pipeline_factory=None, features=No
 
         @settings_app.get("/phase1/status")
         def phase1_status():
-            return {**pipeline.state(), "features": features.state()}
+            return {**pipeline.state(), "features": features.state(), "vision": vision_block()}
 
         @settings_app.post("/phase1/mute")
         def phase1_mute(state: MuteState):
@@ -73,13 +94,62 @@ def register_phase1_routes(settings_app, cfg, pipeline_factory=None, features=No
 
     @settings_app.get("/phase1/status")
     def phase1_status_unconfigured():
-        return {"phase1": "not configured", "features": features.state()}
+        return {"phase1": "not configured", "features": features.state(), "vision": vision_block()}
 
     @settings_app.post("/phase1/mute")
     def phase1_mute_unconfigured():
         return {"phase1": "not configured"}
 
     return None
+
+
+def _disabled_vision_block() -> dict[str, Any]:
+    """Vision status block when the feature is off / not started."""
+    return {
+        "enabled": False,
+        "backend_set": False,
+        "sample_hz": DEFAULT_SAMPLE_HZ,
+        "last_outcome": None,
+        "last_failure": None,
+        "observations_count": 0,
+    }
+
+
+def _start_vision_worker(phase1_cfg, features, reachy_mini) -> VisionWorker | None:
+    """Start a VisionWorker when vision is ON with a backend set.
+
+    Observation-only: frames come from the app's media manager
+    (SdkFrameSource over reachy_mini.media.get_frame_jpeg) when available,
+    else a source that surfaces the named failure frame_source_unavailable.
+    Returns the started worker, or None when vision is off/unconfigured.
+    """
+    if not (features.vision and phase1_cfg.vision_url):
+        return None
+    media = getattr(reachy_mini, "media", None)
+    get_jpeg = getattr(media, "get_frame_jpeg", None) if media is not None else None
+    frame_source = SdkFrameSource(get_jpeg)
+    client = VisionClient(
+        backend_url=phase1_cfg.vision_url,
+        api_key_getter=lambda: phase1_cfg.realtime_api_key,
+    )
+    worker = VisionWorker(frame_source=frame_source, client=client)
+    worker.start()
+    return worker
+
+
+def _vision_block(worker: VisionWorker | None) -> dict[str, Any]:
+    """Build the /phase1/status "vision" block from a worker (or None)."""
+    if worker is None:
+        return _disabled_vision_block()
+    snap = worker.snapshot()
+    return {
+        "enabled": True,
+        "backend_set": True,
+        "sample_hz": snap["sample_hz"],
+        "last_outcome": snap["last_outcome"],
+        "last_failure": snap["last_failure"],
+        "observations_count": snap["observations_count"],
+    }
 
 
 class ReachyMiniApp(ReachyMiniApp):
@@ -121,7 +191,16 @@ class ReachyMiniApp(ReachyMiniApp):
         # without its backing raises a named ValueError here at startup —
         # never silent.
         features = resolve_features()
-        pipeline = register_phase1_routes(self.settings_app, phase1_cfg, features=features)
+        # Vision consumer (observation-only, default-OFF): start the bounded
+        # observation worker when vision is ON with a backend set, and surface
+        # its status block on GET /phase1/status. No motion surface is touched.
+        vision_worker = _start_vision_worker(phase1_cfg, features, reachy_mini)
+        pipeline = register_phase1_routes(
+            self.settings_app,
+            phase1_cfg,
+            features=features,
+            vision_snapshot=lambda: _vision_block(vision_worker),
+        )
 
         # Enable motors BEFORE commanding targets: enable_motors() pins all
         # targets to the present pose and flips torque on (reachy_mini.py:631),
