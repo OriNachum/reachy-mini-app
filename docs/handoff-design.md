@@ -3,7 +3,10 @@
 
 # Presence handoff + deployment design — REVISION 2
 
-**Status: PROPOSAL for operator (ori) review — nothing installed.**
+**Status: DESIGN APPROVED (operator) — nothing installed on the robot.**
+Approvals: 2026-12-27 rev-1 recommendations (all) + rev-2 target revision;
+2026-12-28 D4 confirmed. Decisions D1–D4 settled; O1 open. Physical waves
+(V2/V3) remain gated on operator go.
 Rev 2 date: 2026-12-27. Rev 1 (2026-12-27): CM4 unit deploy (Placement B),
 approved by operator with all recommendations (D1 git-based delivery,
 D2 voice-out deferred, D3 conflict drop-in approved, O1 spool locality
@@ -179,9 +182,9 @@ pipeline.
 
 ## 9. Decisions / open items
 
-- **D4 — start mode (new):** orchestrator is **operator-started per
-  session (recommended)** — no boot autostart on core, because a boot
-  autostart that stops the robot's engine on every core reboot is
+- **D4 — start mode: DECIDED (operator, 2026-12-28):** orchestrator is
+  **operator-started per session** — no boot autostart on core, because a
+  boot autostart that stops the robot's engine on every core reboot is
   aggressive. A managed service can be added later if wanted.
 - **D1/D2/D3/O1 from rev 1:** D1 stands (core); D2 stands (deferred);
   D3 withdrawn (no drop-in needed in this shape); O1 stands — and is now
