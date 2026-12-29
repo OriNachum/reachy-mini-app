@@ -86,25 +86,40 @@ def _pick_decoder() -> Optional[str]:
     return None
 
 
-def plan_video_chain(cap_name: str, encoding_name: str) -> tuple[Optional[list[str]], str]:
-    """Pure planning: caps structure name (+ encoding) → chain element names.
+def plan_video_chain(
+    cap_name: str, encoding_name: str
+) -> tuple[Optional[list[str]], Optional[list[str]], str]:
+    """Pure planning: caps structure name (+ encoding) → candidate chains.
 
-    Returns ``(elements, reason)``; ``elements is None`` means the lane
-    degrades by name with ``reason``. Testable without GStreamer objects.
+    Returns ``(primary, fallback, reason)``; ``primary is None`` means the
+    lane degrades by name with ``reason``. ``fallback`` may be None.
+
+    For encoded H264 the PRIMARY mirrors the audio path that empirically
+    works: link the pad to a raw-demanding peer (``videoconvert``) and let
+    webrtcsrc activate its internal decode (probe v2: the audio pad linked
+    to ``audioconvert`` negotiated to raw S16LE and flowed). The SDK's
+    original failure mode is the empty link: a queue (ANY caps) or an
+    x-rtp peer leaves webrtcsrc's video pad at caps=None (probe v2) —
+    nothing flows. The FALLBACK is the external decode chain
+    (``rtph264depay → h264parse → avdec_h264 → …``) for the case where
+    webrtcsrc does not activate internal decode.
     """
+    raw_chain = ["videoconvert", "videoscale", "videorate"]
     if cap_name == "application/x-rtp":
         if (encoding_name or "").upper() != "H264":
-            return None, f"unsupported RTP encoding {encoding_name!r}"
+            return None, None, f"unsupported RTP encoding {encoding_name!r}"
         decoder = _pick_decoder()
-        if decoder is None:
-            return None, "no H264 decoder available"
-        return (
-            ["rtph264depay", "h264parse", decoder, "videoconvert", "videoscale", "videorate"],
-            "encoded H264 RTP",
+        # The primary (internal-decode) chain needs no local decoder —
+        # webrtcsrc carries its own. The external fallback does.
+        external = (
+            None
+            if decoder is None
+            else ["rtph264depay", "h264parse", decoder, "videoconvert", "videoscale", "videorate"]
         )
+        return raw_chain, external, "encoded H264 RTP"
     if cap_name.startswith("video/x-raw"):
-        return ["videoconvert", "videoscale", "videorate"], "raw video"
-    return None, f"unsupported caps {cap_name!r}"
+        return raw_chain, None, "raw video"
+    return None, None, f"unsupported caps {cap_name!r}"
 
 
 def _caps_brief(caps) -> str:
@@ -118,26 +133,14 @@ def _caps_brief(caps) -> str:
         return "<unprintable caps>"
 
 
-def _build_video_chain(client: GstWebRTCClient, pad, caps) -> bool:
-    """Create + link the video chain for negotiated ``caps``. Idempotent."""
-    if pad.is_linked():
-        return True
-    structure = caps.get_structure(0)
-    elements, reason = plan_video_chain(
-        structure.get_name(), structure.get_string("encoding-name") or ""
-    )
-    if elements is None:
-        client.logger.warning(
-            "media_override: video pad degraded by name (%s) — "
-            "get_frame_jpeg stays None, lane reports frame_source_unavailable",
-            reason,
-        )
-        return False
-
+def _try_chain(client: GstWebRTCClient, pad, caps, elements: list[str], label: str) -> bool:
+    """Create + link one candidate chain. Cleans up fully on failure."""
     created = []
+    pad_linked = False
     try:
         client.logger.info(
-            "media_override: pad %r caps=%s → planned chain: %s",
+            "media_override: %s chain for pad %r caps=%s: %s",
+            label,
             pad.get_name(),
             _caps_brief(caps),
             " → ".join(elements),
@@ -148,8 +151,10 @@ def _build_video_chain(client: GstWebRTCClient, pad, caps) -> bool:
                 raise RuntimeError(f"element {name!r} unavailable")
             client._pipeline_record.add(element)
             created.append(element)
-        if not pad.link(created[0].get_static_pad("sink")):
+        head_sink = created[0].get_static_pad("sink")
+        if not pad.link(head_sink):
             raise RuntimeError("pad → chain-head link failed")
+        pad_linked = True
         for first, second in zip(created, created[1:]):
             if not first.link(second.get_static_pad("sink")):
                 raise RuntimeError(f"{first.get_name()} → {second.get_name()} link failed")
@@ -160,13 +165,17 @@ def _build_video_chain(client: GstWebRTCClient, pad, caps) -> bool:
         client._appsink_video.sync_state_with_parent()
     except Exception as exc:  # noqa: BLE001
         client.logger.warning(
-            "media_override: video chain build failed (%s) — pad %r caps=%s, "
-            "planned=%s — degrading by name",
+            "media_override: %s chain failed (%s) — pad %r caps=%s — cleaning up",
+            label,
             exc,
             pad.get_name(),
             _caps_brief(caps),
-            " → ".join(elements) if elements else "<none>",
         )
+        if pad_linked:
+            try:
+                pad.unlink(created[0].get_static_pad("sink"))
+            except Exception:  # noqa: BLE001
+                pass
         for element in created:
             try:
                 client._pipeline_record.remove(element)
@@ -175,11 +184,44 @@ def _build_video_chain(client: GstWebRTCClient, pad, caps) -> bool:
         return False
 
     client.logger.info(
-        "media_override: video chain built: %s (pad caps: %s)",
+        "media_override: video chain built (%s): %s (pad caps: %s)",
+        label,
         " → ".join(elements),
         _caps_brief(caps),
     )
     return True
+
+
+def _build_video_chain(client: GstWebRTCClient, pad, caps) -> bool:
+    """Try candidate chains in order (primary → fallback). Idempotent."""
+    if pad.is_linked():
+        return True
+    structure = caps.get_structure(0)
+    primary, fallback, reason = plan_video_chain(
+        structure.get_name(), structure.get_string("encoding-name") or ""
+    )
+    if primary is None:
+        client.logger.warning(
+            "media_override: video pad degraded by name (%s) — "
+            "get_frame_jpeg stays None, lane reports frame_source_unavailable",
+            reason,
+        )
+        return False
+
+    for label, elements in (("primary", primary), ("fallback", fallback)):
+        if elements is None:
+            continue
+        if _try_chain(client, pad, caps, elements, label):
+            return True
+
+    client.logger.warning(
+        "media_override: all chain strategies failed for pad %r caps=%s (%s) — "
+        "degrading by name",
+        pad.get_name(),
+        _caps_brief(caps),
+        reason,
+    )
+    return False
 
 
 def _handle_video_pad(client: GstWebRTCClient, pad) -> None:
