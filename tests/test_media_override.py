@@ -1,9 +1,9 @@
 """Mock-only tests for reachy_mini_app.media_override.
 
 No GStreamer pipeline, no robot, no network: planning, classification,
-delegation, the bounded caps poll, chain build/cleanup, and
-install/uninstall idempotency are exercised with fakes at the module
-boundary (``mo.Gst`` / ``mo.GLib`` are swapped per-test).
+delegation, the bounded caps poll, primary→fallback chain strategies,
+cleanup, and install/uninstall idempotency are exercised with fakes at
+the module boundary (``mo.Gst`` / ``mo.GLib`` are swapped per-test).
 """
 
 from types import SimpleNamespace
@@ -12,6 +12,9 @@ import pytest
 
 from reachy_mini_app import media_override as mo
 from reachy_mini.media.webrtc_client_gstreamer import GstWebRTCClient
+
+RAW_CHAIN = ["videoconvert", "videoscale", "videorate"]
+
 
 # ---------------------------------------------------------------- fakes
 
@@ -45,11 +48,13 @@ class FakeCaps:
 
 
 class FakePad:
-    def __init__(self, name, caps_sequence=()):
+    def __init__(self, name, caps_sequence=(), link_ok=True):
         self._name = name
         self._caps = list(caps_sequence)
         self._linked = False
+        self._link_ok = link_ok
         self.linked_to = []
+        self.unlinked_from = []
 
     def get_name(self):
         return self._name
@@ -61,9 +66,15 @@ class FakePad:
         return self._linked
 
     def link(self, target):
+        if not self._link_ok:
+            return False
         self._linked = True
         self.linked_to.append(target)
         return True
+
+    def unlink(self, target):
+        self._linked = False
+        self.unlinked_from.append(target)
 
 
 class FakeElement:
@@ -138,10 +149,13 @@ def fake_gst(make_results):
 # ------------------------------------------------- plan_video_chain (pure)
 
 
-def test_plan_encoded_h264_builds_depay_decode_chain(monkeypatch):
+def test_plan_encoded_h264_primary_is_internal_decode_chain(monkeypatch):
     monkeypatch.setattr(mo, "_pick_decoder", lambda: "avdec_h264")
-    elements, reason = mo.plan_video_chain("application/x-rtp", "H264")
-    assert elements == [
+    primary, fallback, reason = mo.plan_video_chain("application/x-rtp", "H264")
+    # Primary mirrors the audio path that empirically works: raw-demanding
+    # peer, webrtcsrc decodes internally.
+    assert primary == RAW_CHAIN
+    assert fallback == [
         "rtph264depay",
         "h264parse",
         "avdec_h264",
@@ -154,27 +168,30 @@ def test_plan_encoded_h264_builds_depay_decode_chain(monkeypatch):
 
 def test_plan_encoded_other_codec_degrades_by_name(monkeypatch):
     monkeypatch.setattr(mo, "_pick_decoder", lambda: "avdec_h264")
-    elements, reason = mo.plan_video_chain("application/x-rtp", "VP8")
-    assert elements is None
+    primary, fallback, reason = mo.plan_video_chain("application/x-rtp", "VP8")
+    assert primary is None and fallback is None
     assert "unsupported" in reason
 
 
-def test_plan_no_decoder_degrades_by_name(monkeypatch):
+def test_plan_no_decoder_still_offers_primary(monkeypatch):
     monkeypatch.setattr(mo, "_pick_decoder", lambda: None)
-    elements, reason = mo.plan_video_chain("application/x-rtp", "H264")
-    assert elements is None
-    assert "no H264 decoder" in reason
+    primary, fallback, reason = mo.plan_video_chain("application/x-rtp", "H264")
+    # webrtcsrc carries its own decoder — the internal chain needs no local one.
+    assert primary == RAW_CHAIN
+    assert fallback is None
+    assert reason == "encoded H264 RTP"
 
 
 def test_plan_raw_video_passthrough():
-    elements, reason = mo.plan_video_chain("video/x-raw", None)
-    assert elements == ["videoconvert", "videoscale", "videorate"]
+    primary, fallback, reason = mo.plan_video_chain("video/x-raw", None)
+    assert primary == RAW_CHAIN
+    assert fallback is None
     assert reason == "raw video"
 
 
 def test_plan_unsupported_caps_degrades():
-    elements, reason = mo.plan_video_chain("audio/x-rtp", "OPUS")
-    assert elements is None
+    primary, fallback, reason = mo.plan_video_chain("audio/x-rtp", "OPUS")
+    assert primary is None and fallback is None
     assert "unsupported" in reason
 
 
@@ -211,19 +228,9 @@ def test_patched_cb_routes_video_to_override(monkeypatch):
 # ------------------------------------------------- chain build (fake Gst)
 
 
-def test_build_chain_encoded_links_and_syncs(monkeypatch):
+def test_build_chain_encoded_primary_links_and_syncs(monkeypatch):
     monkeypatch.setattr(mo, "_pick_decoder", lambda: "avdec_h264")
-    elements = {
-        name: FakeElement(name)
-        for name in (
-            "rtph264depay",
-            "h264parse",
-            "avdec_h264",
-            "videoconvert",
-            "videoscale",
-            "videorate",
-        )
-    }
+    elements = {name: FakeElement(name) for name in RAW_CHAIN}
     fake_gst_mod, order = fake_gst(elements)
     monkeypatch.setattr(mo, "Gst", fake_gst_mod)
     client = FakeClient()
@@ -231,17 +238,50 @@ def test_build_chain_encoded_links_and_syncs(monkeypatch):
     caps = FakeCaps(FakeStructure("application/x-rtp", "H264"))
 
     assert mo._build_video_chain(client, pad, caps) is True
-    assert order == list(elements)
-    assert client._pipeline_record.added == [elements[n] for n in elements]
-    # pad → chain head; chain hops; tail → appsink (element-to-element).
-    assert pad.linked_to == ["rtph264depay:sink"]
-    chain = [elements[n] for n in elements]
+    assert order == RAW_CHAIN  # primary succeeded — fallback never ran
+    assert client._pipeline_record.added == [elements[n] for n in RAW_CHAIN]
+    # pad → videoconvert (raw-demanding peer); chain hops; tail → appsink.
+    assert pad.linked_to == ["videoconvert:sink"]
+    chain = [elements[n] for n in RAW_CHAIN]
     for first, second in zip(chain, chain[1:]):
         assert second.get_static_pad("sink") in first.links
     assert chain[-1].links == [client._appsink_video]
     assert all(e.synced for e in chain)
     assert client._appsink_video.synced
-    assert any("video chain built" in msg for lvl, msg in client.logger.records if lvl == "info")
+    assert any(
+        "video chain built (primary)" in msg for lvl, msg in client.logger.records if lvl == "info"
+    )
+
+
+def test_build_chain_falls_back_when_primary_link_fails(monkeypatch):
+    monkeypatch.setattr(mo, "_pick_decoder", lambda: "avdec_h264")
+    labels = []
+
+    def fake_try(client, pad, caps, elements, label):
+        labels.append(label)
+        return label == "fallback"
+
+    monkeypatch.setattr(mo, "_try_chain", fake_try)
+    client = FakeClient()
+    pad = FakePad("video_0")
+    caps = FakeCaps(FakeStructure("application/x-rtp", "H264"))
+
+    assert mo._build_video_chain(client, pad, caps) is True
+    assert labels == ["primary", "fallback"]
+
+
+def test_build_chain_all_strategies_fail_degrades_by_name(monkeypatch):
+    monkeypatch.setattr(mo, "_try_chain", lambda client, pad, caps, elements, label: False)
+    client = FakeClient()
+    pad = FakePad("video_0")
+    caps = FakeCaps(FakeStructure("application/x-rtp", "H264"))
+
+    assert mo._build_video_chain(client, pad, caps) is False
+    assert any(
+        "all chain strategies failed" in msg
+        for lvl, msg in client.logger.records
+        if lvl == "warning"
+    )
 
 
 def test_build_chain_idempotent_when_pad_linked():
@@ -261,26 +301,20 @@ def test_build_chain_unsupported_caps_degrades_by_name():
     assert any("degraded by name" in msg for lvl, msg in client.logger.records if lvl == "warning")
 
 
-def test_build_chain_failure_removes_created_elements(monkeypatch):
-    monkeypatch.setattr(mo, "_pick_decoder", lambda: "avdec_h264")
-    elements = {
-        name: FakeElement(name)
-        for name in ("rtph264depay", "videoconvert", "videoscale", "videorate")
-    }
-    elements["h264parse"] = None  # make() returns None → failure mid-build
-    fake_gst_mod, order = fake_gst(elements)
+def test_try_chain_failure_cleans_up_and_unlinks(monkeypatch):
+    elements = {name: FakeElement(name) for name in RAW_CHAIN}
+    fake_gst_mod, _order = fake_gst(elements)
     monkeypatch.setattr(mo, "Gst", fake_gst_mod)
     client = FakeClient()
-    pad = FakePad("video_0")
-    caps = FakeCaps(FakeStructure("application/x-rtp", "H264"))
+    pad = FakePad("video_0", link_ok=False)  # first hop fails
+    caps = FakeCaps(FakeStructure("video/x-raw"))
 
-    assert mo._build_video_chain(client, pad, caps) is False
-    # Everything created before the failure is removed again.
+    assert mo._try_chain(client, pad, caps, RAW_CHAIN, "primary") is False
+    # Everything created is removed again; nothing left linked.
     assert client._pipeline_record.removed == client._pipeline_record.added
-    assert len(client._pipeline_record.added) == 1  # rtph264depay only
-    assert any(
-        "chain build failed" in msg for lvl, msg in client.logger.records if lvl == "warning"
-    )
+    assert len(client._pipeline_record.added) == len(RAW_CHAIN)
+    assert pad.is_linked() is False
+    assert any("cleaning up" in msg for lvl, msg in client.logger.records if lvl == "warning")
 
 
 # ------------------------------------------------- bounded caps poll
