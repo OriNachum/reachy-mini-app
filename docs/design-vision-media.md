@@ -1,0 +1,141 @@
+# Vision media path — design of record
+
+Companion to [`phase1-integrate.md`](phase1-integrate.md) (plan of record, §10 = execution log),
+[`deploy-thor.md`](deploy-thor.md) (runbook), and [`handoff-design.md`](handoff-design.md).
+This doc is the **as-built design** for one subsystem: how a camera frame travels from the
+robot to Nemotron-VL, what is measured about that path today, and the operator-confirmed
+fix design for the break in it.
+
+**Status (2026-12-29): fix confirmed in design, implementation pending a runtime probe.**
+The frame path is broken and root-caused to one component (the SDK's video-pipeline
+construction); the robot, daemon, gateway, and model are all independently proven healthy.
+
+## 1. System context
+
+```
+ Reachy Mini (CM4)              Thor (Jetson)                         Lobes gateway
+ ┌─────────────────┐  WebRTC   ┌──────────────────────┐   bearer    ┌───────────────┐
+ │ vendor daemon   │◄─────────►│ reachy-mini-app      │◄───────────►│ :8000         │
+ │ :8000 (HTTP)    │  H264+OPUS│  :8042 (status API)  │   OpenAI    │ /v1/...       │
+ │  camera/motion  │           │  SDK MediaManager    │   shape     │ WORKER lane:  │
+ │  torque state   │           │  phase1/vision       │             │ nemotron-3.5- │
+ └─────────────────┘           └──────────────────────┘             │ super-vl      │
+                                                                       └───────────────┘
+ supervision: read-only cron (*/5) on Thor → GET /phase1/status + daemon probes
+ config: ~/.config/reachy-app/reachy-app.env (mode 600); secrets via `grant`, in-process only
+```
+
+Design rules that bind this subsystem (from the program's standing constraints):
+
+- No hardcoded IP/URL literals; hosts come from config only.
+- Secrets never printed or stored by app code; bearer resolved in-process via `grant`.
+- The app is **observation-only** on the vision lane: zero `reachy_mini` daemon-control
+  imports in `phase1/vision/` (grep + test verified, PR #24). Motion is a separate wave
+  with an explicit operator motion-go.
+- Single media owner: the app and any other media consumer (e.g. a presence engine)
+  cannot hold the camera at once; one yields.
+
+## 2. The frame path, link by link
+
+| # | Link | Component | Status |
+|---|------|-----------|--------|
+| 1 | Robot captures + publishes video | CM4 daemon, WebRTC | **proven** — H264 pt=97 constrained-baseline offered and negotiated; RTP flowing |
+| 2 | WebRTC session to Thor | SDK `webrtcsrc` client | **proven** — ICE connected, pipeline PLAYING, no teardown |
+| 3 | Video pad → video pipeline | SDK `_webrtcsrc_pad_added_cb` | **BROKEN** — the chain is never built (below) |
+| 4 | Pipeline → JPEG frame | `get_frame_jpeg()` | returns `None` (consequence of #3) |
+| 5 | Frame → VLM observation | `SdkFrameSource` → `VisionWorker` (0.2 Hz) | **proven** — samples on schedule, degrades by name (`frame_source_unavailable`) |
+| 6 | Observation → Nemotron | `VisionClient` → gateway WORKER lane | **proven** — bearer smoke through gateway → "Red", 377 tokens (§10 entry 55) |
+
+The break is exactly one link: **#3**. Everything upstream of it delivers encoded video to
+the client; everything downstream of it is ready to consume decoded frames.
+
+## 3. Root cause — what is measured vs. what is hypothesis
+
+**Measured** (bounded `GST_DEBUG` capture, `/tmp/webrtc-debug.log` on Thor, 2026-12-28):
+
+- Both tracks negotiate: audio OPUS pt=100 and video H264 pt=97; transceivers configured,
+  pads present, ICE connected, pipeline reaches PLAYING and stays there.
+- Video RTP **is received** — sticky caps event on the video pad carries
+  `media=video, payload=97, H264, ssrc=1419998435`.
+- The video pipeline elements (`videoconvert`, `videoscale`, `videorate`, `appsink_video`)
+  are **never created** — zero log hits across the capture. `get_frame_jpeg()` → `None`.
+- Audio send works (separate explicit OPUS sink-pad search finds `sink_0` pt=100).
+  Audio receive fails `not-negotiated (-4)` on `nicesrc0` — a **separate, known defect**
+  (§10 entry 53), queued for the V3 audio wave, not this fix.
+
+**Falsified hypothesis** (this is why the doc records it): the earlier inference that the
+callback's name check (`pad.get_name().startswith("video")`) never matches because
+webrtcsrc pads are named `src_*`. `gst-inspect-1.0 webrtcsrc` on Thor shows the SRC pad
+templates are **`video_%u` / `audio_%u`** (plus `req_*` variants) — the name check *can*
+match. Pad naming on the live client (`src_0`/`src_1` seen in the debug log) belongs to a
+different element than the one the callback is wired to; the runtime probe settles which
+pads the callback actually sees.
+
+**Remaining suspect (high confidence, unconfirmed):** caps/negotiation. The SDK's video
+chain is `queue → videoconvert → videoscale → videorate → appsink(BGR)` with **no
+depayloader and no decoder**. The video pad can hand over encoded media
+(`application/x-rtp`, `video/x-h264` per the pad template caps). If webrtcsrc delivers
+encoded H264, `videoconvert` cannot negotiate it → no frames reach `appsink_video` →
+exactly the observed silence. The SDK's own comment (*"use gstreamer_no_video on
+Wireless"*) marks video-over-Wireless as the known-fragile path.
+
+**Confirmation gate:** a bounded runtime probe (enumerate the pads the callback sees, with
+caps, during a real session) must land before the override is written. The probe is
+read-only; no robot state changes.
+
+## 4. Fix design — app-level override (operator-confirmed)
+
+Operator directive (verbatim, 2026-12-29): *"But old code can be controlled by our app.
+So we retain and and use it for now?"* → *"I confirm that change."*
+
+Design: **retain the vendor SDK untouched; install the corrected routing as a startup
+override in `reachy-mini-app`** — the same pattern already shipped for
+`app.daemon_on_localhost = False` (pin boundary normalization).
+
+1. **Where:** a small module (e.g. `reachy_mini_app/media_override.py`) applied at app
+   start, before `MediaManager` constructs the WEBRTC backend. No edits to site-packages;
+   no fork dependency for the "for now" period.
+2. **What it does:** replaces/wraps the pad-added handler so a received pad is classified
+   by **media type (caps)**, not by name prefix. For video pads the override builds a
+   chain that can actually negotiate the offered caps — decoded path
+   (`... → depayloader → parser → decoder → videoconvert → ... → appsink(BGR)`) when the
+   pad carries encoded media, passing through unchanged when it carries raw video.
+   The decoder choice (e.g. `avdec_h264` vs `openh264dec`) is settled by what is
+   installed on Thor at probe time — recorded, not assumed.
+3. **Contract preserved:** the override must leave `get_frame_jpeg()` semantics intact —
+   `SdkFrameSource`, `VisionWorker`, and every downstream consumer are unchanged and
+   already proven. The override only fixes link #3.
+4. **Failure behavior preserved:** if the override cannot build a negotiable chain, the
+   lane degrades by name (`frame_source_unavailable`) exactly as today — no crash, no
+   retry storm, no silent state.
+5. **Cleanup path (later, not now):** the same fix lands as a patch to the SDK fork
+   (`OriNachum/reachy_mini`) once the probe confirms the mechanism; the override is then
+   removed. The fork patch is the proper home; the override is the operator-chosen
+   interim.
+6. **Verification:** after deploy, `/phase1/status` vision `last_outcome` must change from
+   `frame_source_unavailable` to a real observation — that flip is the acceptance test.
+
+## 5. Safety and operational constraints (unchanged by this fix)
+
+- The fix is app-side and **cannot move the robot**: no daemon-control imports in the
+  vision lane, `demo_motion=off`. Motion waves always require an explicit operator
+  motion-go; physical motion ≤ 10° per move; calibration ≤ 1.5°.
+- Robot handling procedure if robot-side state ever changes: **sleep flow via SDK first
+  (`/api/move/play/goto_sleep`), then torque release is safe "as needed"** (operator
+  grant). Never leave the robot engine-off + detorqued unattended (~24° droop).
+- At record time the robot is idle and safe: motors `enabled` (torque held), head at rest,
+  app-lock `free`, no presence engine running anywhere checked.
+- The supervised session runs per runbook §6 (foreground/D4 discipline); the debug
+  capture instance must be replaced by a clean start (no `GST_DEBUG`) as part of the
+  fix deploy.
+
+## 6. What stays open
+
+| Item | State |
+|---|---|
+| Runtime probe (which pads the callback sees, with caps) | **next step** — gates the override |
+| Decoder availability on Thor (`avdec_h264` / `openh264dec`) | probe-time fact, to be recorded |
+| Audio-receive `not-negotiated` on `nicesrc0` (entry 53) | separate defect, V3 audio wave, operator go |
+| SDK-fork patch carrying the same fix | cleanup after the override is proven |
+| Visible robot behavior (actuation/motion wave) | not built; operator motion-go required |
+| Item-3 calibration re-run | needs controlled motion re-test + operator go |
