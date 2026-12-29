@@ -62,7 +62,10 @@ def register_phase1_routes(
     a disabled block when vision is off). When provided, GET /phase1/status
     also carries a "vision" block
     ``{enabled, backend_set, sample_hz, last_outcome, last_failure?,
-    observations_count}`` — values only, no key, no URLs with IPs.
+    last_text?, observations_count}`` — values only, no key, no URLs with
+    IPs. ``last_text`` is the scene description from the most recent
+    successful sample (bounded to TEXT_MAX), so an operator can see what the
+    robot last described, not just the outcome label.
     """
     factory = pipeline_factory if pipeline_factory is not None else SpoolPipeline
     if features is None:
@@ -112,6 +115,7 @@ def _disabled_vision_block() -> dict[str, Any]:
         "sample_hz": DEFAULT_SAMPLE_HZ,
         "last_outcome": None,
         "last_failure": None,
+        "last_text": None,
         "observations_count": 0,
     }
 
@@ -150,6 +154,7 @@ def _vision_block(worker: VisionWorker | None) -> dict[str, Any]:
         "sample_hz": snap["sample_hz"],
         "last_outcome": snap["last_outcome"],
         "last_failure": snap["last_failure"],
+        "last_text": snap["last_text"],
         "observations_count": snap["observations_count"],
     }
 

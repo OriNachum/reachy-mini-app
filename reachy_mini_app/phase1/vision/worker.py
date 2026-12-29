@@ -100,6 +100,7 @@ class VisionWorker:
         self._observations: Deque[dict[str, Any]] = deque(maxlen=max_observations)
         self._last_outcome: str | None = None
         self._last_failure: str | None = None
+        self._last_text: str | None = None
         self._counts = {"ok": 0, "failure": 0, "frame_source_unavailable": 0}
 
     # -- env / hz -----------------------------------------------------------
@@ -184,6 +185,14 @@ class VisionWorker:
                 self._last_failure = failure_name or "failure"
             else:
                 self._counts["ok"] += 1
+                # A success clears any stale failure name (last_failure now
+                # reflects only the current state, not history) and records
+                # the latest description so the status surface can show what
+                # the robot last saw, not just outcome counts. last_text is
+                # the last *successful* description; it persists across later
+                # failures (last_outcome disambiguates freshness).
+                self._last_failure = None
+                self._last_text = (text or "")[:TEXT_MAX]
 
     # -- status -------------------------------------------------------------
 
@@ -192,6 +201,7 @@ class VisionWorker:
             return {
                 "last_outcome": self._last_outcome,
                 "last_failure": self._last_failure,
+                "last_text": self._last_text,
                 "observations_count": len(self._observations),
                 "observations": list(self._observations),
                 "counts": dict(self._counts),

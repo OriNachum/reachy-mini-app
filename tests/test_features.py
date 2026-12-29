@@ -241,6 +241,7 @@ class TestPhase1StatusFeatures(unittest.TestCase):
                     "sample_hz": 0.2,
                     "last_outcome": None,
                     "last_failure": None,
+                    "last_text": None,
                     "observations_count": 0,
                 },
             },
