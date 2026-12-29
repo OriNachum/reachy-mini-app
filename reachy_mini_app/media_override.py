@@ -32,11 +32,15 @@ What the override does:
   * Video pads get caps-driven chain construction: wait for caps
     (bounded poll — pad-added fires before caps), then build a chain
     that can actually negotiate the offered caps. Evidence base
-    (probe v1/v2/v3 + the plugin's strings map): webrtcsrc's src pads
-    expose RTP packets (the consumer decodes); a link to a queue
-    (ANY caps) is accepted and persists, but only negotiates if made
-    AFTER caps exist; a raw-demanding peer link is accepted then torn
-    down. So for encoded H264:
+    (probe v1/v2/v3 + plugin strings map + local binding probe,
+    2026-12-29): webrtcsrc's src pads expose RTP packets and push them
+    (probe v3: 1629 buffers/6 s on ``video_0``); the CONSUMER decodes.
+    A link to a queue or to ``rtph264depay`` SUCCEEDS against the
+    x-rtp caps (measured); a link to a raw-only peer (``videoconvert``)
+    is REFUSED (x-rtp → raw mismatch). The earlier "accepted then torn
+    down" reading was an artifact of an inverted return-value check
+    (``Gst.Pad.link`` returns a ``PadLinkReturn`` enum whose ``OK`` is
+    falsy — see ``_try_chain``), now fixed. So for encoded H264:
 
       encoded (application/x-rtp, H264):
         queue → rtph264depay → h264parse → avdec_h264 → videoconvert →
@@ -99,25 +103,25 @@ def plan_video_chain(
     Returns ``(primary, fallback, reason)``; ``primary is None`` means the
     lane degrades by name with ``reason``. ``fallback`` may be None.
 
-    Evidence base (probe v1/v2/v3 + plugin strings map, 2026-12-29):
+    Evidence base (probe v1/v2/v3 + plugin strings map + local binding
+    probe, 2026-12-29):
 
     * webrtcsrc's src pads expose RTP packets — ``get_rtp_caps_for_pad``;
       probe3 counted 1629 buffers/6 s on ``video_0``. The consumer decodes.
-    * A link to a queue (ANY caps) is accepted and PERSISTS (probe v2:
-      ``linked=True`` for 12+ s) — but the SDK linked before caps existed,
-      so the queue negotiated nothing (``caps=None``) and the chain died at
-      the first raw-only hop.
-    * A link to a raw-demanding peer (``videoconvert``) is accepted then
-      TORN DOWN (probe3: ``linked=False`` at report time — webrtcsrc cannot
-      provide raw); a subsequent ``rtph264depay`` link was rejected.
+    * A pad → ``queue`` sink link and a pad → ``rtph264depay`` sink link
+      both SUCCEED against the x-rtp caps (measured once the
+      ``PadLinkReturn.OK``-is-falsy inversion was fixed in ``_try_chain``).
+      A pad → raw-only peer (``videoconvert``) link is REFUSED.
+    * The SDK's original defect is separate and unchanged: it linked at
+      pad-added time BEFORE caps existed, so the link negotiated nothing
+      (``caps=None``) and no frames flowed.
 
-    So for encoded H264 the PRIMARY mirrors webrtcsrc's own internal chain
-    (``parsebin ! encoded_filter ! decodebin3`` per the plugin's strings
-    map) behind the queue link that empirically persists, linked AFTER caps
-    exist so the queue actually negotiates x-rtp:
+    So for encoded H264 the PRIMARY puts the decode chain behind a queue
+    (the SDK's own threading-boundary precedent), linked AFTER caps exist
+    so the queue negotiates x-rtp:
     ``queue → rtph264depay → h264parse → avdec_h264 → videoconvert →
     videoscale → videorate → appsink``. The FALLBACK is the same decode
-    chain without the leading queue.
+    chain without the leading queue (also measured to link successfully).
     """
     if cap_name == "application/x-rtp":
         if (encoding_name or "").upper() != "H264":
@@ -164,7 +168,15 @@ def _try_chain(client: GstWebRTCClient, pad, caps, elements: list[str], label: s
             client._pipeline_record.add(element)
             created.append(element)
         head_sink = created[0].get_static_pad("sink")
-        if not pad.link(head_sink):
+        # Gst.Pad.link returns a Gst.PadLinkReturn enum, NOT a bool — and
+        # PadLinkReturn.OK has value 0 and is FALSY in PyGObject (measured
+        # 2026-12-29: bool(Gst.PadLinkReturn.OK) == False). A truthiness
+        # check here is exactly inverted: it raises on success and silently
+        # proceeds on refusal. That bug tore down every working link (v1,
+        # PR #30 fallback, PR #32 queue primary) and "built" phantom chains
+        # for refused links (PR #30/#31 videoconvert primary). Compare
+        # against the enum, never truthiness.
+        if pad.link(head_sink) != Gst.PadLinkReturn.OK:
             raise RuntimeError("pad → chain-head link failed")
         pad_linked = True
         for first, second in zip(created, created[1:]):
