@@ -297,7 +297,12 @@ class TestPhase1Routes(unittest.TestCase):
         self.assertEqual(body["phase1"], "not configured")
         self.assertEqual(
             body["features"],
-            {"vision": "off", "lora_adapters": "off", "demo_motion": "off"},
+            {
+                "vision": "off",
+                "lora_adapters": "off",
+                "demo_motion": "off",
+                "torque_hold": "off",
+            },
         )
         self.assertEqual(client.post("/phase1/mute").json(), {"phase1": "not configured"})
 
