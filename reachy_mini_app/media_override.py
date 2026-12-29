@@ -156,7 +156,7 @@ def _try_chain(client: GstWebRTCClient, pad, caps, elements: list[str], label: s
             raise RuntimeError("pad → chain-head link failed")
         pad_linked = True
         for first, second in zip(created, created[1:]):
-            if not first.link(second.get_static_pad("sink")):
+            if not first.link(second):  # element-to-element, as the SDK does it
                 raise RuntimeError(f"{first.get_name()} → {second.get_name()} link failed")
         if not created[-1].link(client._appsink_video):
             raise RuntimeError("chain tail → appsink link failed")

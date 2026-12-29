@@ -90,6 +90,11 @@ class FakeElement:
         return f"{self._name}:{direction}"
 
     def link(self, other):
+        # Mirror Gst.Element.link's type enforcement: it takes an ELEMENT,
+        # not a pad (the deployed-run bug PR #30 exposed: mocks accepted
+        # pads and never caught it).
+        if not isinstance(other, FakeElement):
+            raise TypeError(f"argument dest: Expected Gst.Element, but got {type(other).__name__}")
         self.links.append(other)
         return True
 
@@ -244,7 +249,7 @@ def test_build_chain_encoded_primary_links_and_syncs(monkeypatch):
     assert pad.linked_to == ["videoconvert:sink"]
     chain = [elements[n] for n in RAW_CHAIN]
     for first, second in zip(chain, chain[1:]):
-        assert second.get_static_pad("sink") in first.links
+        assert second in first.links  # element-to-element
     assert chain[-1].links == [client._appsink_video]
     assert all(e.synced for e in chain)
     assert client._appsink_video.synced
