@@ -13,6 +13,13 @@ import pytest
 from reachy_mini_app import media_override as mo
 from reachy_mini.media.webrtc_client_gstreamer import GstWebRTCClient
 
+# Captured at import time (before any monkeypatch of mo.Gst): the real
+# PadLinkReturn enum. The fake Gst namespace carries it so _try_chain's
+# ``pad.link(...) != Gst.PadLinkReturn.OK`` resolves under the fake too,
+# and FakePad returns the genuine enum (OK is falsy) that the success-path
+# tests depend on as the regression guard.
+_REAL_PAD_LINK = mo.Gst.PadLinkReturn
+
 RAW_CHAIN = ["videoconvert", "videoscale", "videorate"]
 ENCODED_PRIMARY = [
     "queue",
@@ -83,11 +90,16 @@ class FakePad:
         return self._linked
 
     def link(self, target):
+        # Mirror the real binding: Gst.Pad.link returns a PadLinkReturn
+        # ENUM, not a bool — and PadLinkReturn.OK (value 0) is FALSY in
+        # PyGObject. Returning the genuine enum here makes every success-
+        # path test a regression guard: a truthiness check in _try_chain
+        # would raise on these "successful" links.
         if not self._link_ok:
-            return False
+            return _REAL_PAD_LINK.REFUSED
         self._linked = True
         self.linked_to.append(target)
-        return True
+        return _REAL_PAD_LINK.OK
 
     def unlink(self, target):
         self._linked = False
@@ -165,10 +177,31 @@ def fake_gst(make_results):
         created_order.append(name)
         return make_results.get(name)
 
-    return SimpleNamespace(ElementFactory=SimpleNamespace(make=make)), created_order
+    return (
+        SimpleNamespace(
+            ElementFactory=SimpleNamespace(make=make),
+            PadLinkReturn=_REAL_PAD_LINK,
+        ),
+        created_order,
+    )
 
 
 # ------------------------------------------------- plan_video_chain (pure)
+
+
+def test_pad_link_ok_enum_is_falsy_in_pygobject():
+    """Pins the trap that broke v1 / PR #30 / PR #32.
+
+    Gst.Pad.link() returns a PadLinkReturn ENUM, not a bool — and
+    PadLinkReturn.OK has value 0 and is FALSY in PyGObject (measured
+    2026-12-29). ``if not pad.link(x)`` is therefore exactly inverted:
+    it raises on success and proceeds on refusal. _try_chain must compare
+    against the enum, never truthiness.
+    """
+    ok = mo.Gst.PadLinkReturn.OK
+    assert int(ok) == 0
+    assert bool(ok) is False
+    assert mo.Gst.PadLinkReturn.REFUSED != ok
 
 
 def test_plan_encoded_h264_primary_is_queue_then_depay_decode(monkeypatch):
