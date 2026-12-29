@@ -14,6 +14,23 @@ from reachy_mini_app import media_override as mo
 from reachy_mini.media.webrtc_client_gstreamer import GstWebRTCClient
 
 RAW_CHAIN = ["videoconvert", "videoscale", "videorate"]
+ENCODED_PRIMARY = [
+    "queue",
+    "rtph264depay",
+    "h264parse",
+    "avdec_h264",
+    "videoconvert",
+    "videoscale",
+    "videorate",
+]
+ENCODED_FALLBACK = [
+    "rtph264depay",
+    "h264parse",
+    "avdec_h264",
+    "videoconvert",
+    "videoscale",
+    "videorate",
+]
 
 
 # ---------------------------------------------------------------- fakes
@@ -154,20 +171,14 @@ def fake_gst(make_results):
 # ------------------------------------------------- plan_video_chain (pure)
 
 
-def test_plan_encoded_h264_primary_is_internal_decode_chain(monkeypatch):
+def test_plan_encoded_h264_primary_is_queue_then_depay_decode(monkeypatch):
     monkeypatch.setattr(mo, "_pick_decoder", lambda: "avdec_h264")
     primary, fallback, reason = mo.plan_video_chain("application/x-rtp", "H264")
-    # Primary mirrors the audio path that empirically works: raw-demanding
-    # peer, webrtcsrc decodes internally.
-    assert primary == RAW_CHAIN
-    assert fallback == [
-        "rtph264depay",
-        "h264parse",
-        "avdec_h264",
-        "videoconvert",
-        "videoscale",
-        "videorate",
-    ]
+    # Primary: the queue link that empirically persists (probe v2), linked
+    # after caps exist, then webrtcsrc's own internal-chain shape
+    # (parsebin ! encoded_filter ! decodebin3 per the strings map).
+    assert primary == ENCODED_PRIMARY
+    assert fallback == ENCODED_FALLBACK
     assert reason == "encoded H264 RTP"
 
 
@@ -178,13 +189,12 @@ def test_plan_encoded_other_codec_degrades_by_name(monkeypatch):
     assert "unsupported" in reason
 
 
-def test_plan_no_decoder_still_offers_primary(monkeypatch):
+def test_plan_no_decoder_degrades_by_name(monkeypatch):
     monkeypatch.setattr(mo, "_pick_decoder", lambda: None)
     primary, fallback, reason = mo.plan_video_chain("application/x-rtp", "H264")
-    # webrtcsrc carries its own decoder — the internal chain needs no local one.
-    assert primary == RAW_CHAIN
-    assert fallback is None
-    assert reason == "encoded H264 RTP"
+    # Encoded media cannot be decoded without a decoder — degrade by name.
+    assert primary is None and fallback is None
+    assert "no H264 decoder" in reason
 
 
 def test_plan_raw_video_passthrough():
@@ -235,7 +245,7 @@ def test_patched_cb_routes_video_to_override(monkeypatch):
 
 def test_build_chain_encoded_primary_links_and_syncs(monkeypatch):
     monkeypatch.setattr(mo, "_pick_decoder", lambda: "avdec_h264")
-    elements = {name: FakeElement(name) for name in RAW_CHAIN}
+    elements = {name: FakeElement(name) for name in ENCODED_PRIMARY}
     fake_gst_mod, order = fake_gst(elements)
     monkeypatch.setattr(mo, "Gst", fake_gst_mod)
     client = FakeClient()
@@ -243,11 +253,12 @@ def test_build_chain_encoded_primary_links_and_syncs(monkeypatch):
     caps = FakeCaps(FakeStructure("application/x-rtp", "H264"))
 
     assert mo._build_video_chain(client, pad, caps) is True
-    assert order == RAW_CHAIN  # primary succeeded — fallback never ran
-    assert client._pipeline_record.added == [elements[n] for n in RAW_CHAIN]
-    # pad → videoconvert (raw-demanding peer); chain hops; tail → appsink.
-    assert pad.linked_to == ["videoconvert:sink"]
-    chain = [elements[n] for n in RAW_CHAIN]
+    assert order == ENCODED_PRIMARY  # primary succeeded — fallback never ran
+    assert client._pipeline_record.added == [elements[n] for n in ENCODED_PRIMARY]
+    # pad → queue (the persisting link, made after caps exist); chain hops
+    # element-to-element; tail → appsink.
+    assert pad.linked_to == ["queue:sink"]
+    chain = [elements[n] for n in ENCODED_PRIMARY]
     for first, second in zip(chain, chain[1:]):
         assert second in first.links  # element-to-element
     assert chain[-1].links == [client._appsink_video]
@@ -276,6 +287,7 @@ def test_build_chain_falls_back_when_primary_link_fails(monkeypatch):
 
 
 def test_build_chain_all_strategies_fail_degrades_by_name(monkeypatch):
+    monkeypatch.setattr(mo, "_pick_decoder", lambda: "avdec_h264")
     monkeypatch.setattr(mo, "_try_chain", lambda client, pad, caps, elements, label: False)
     client = FakeClient()
     pad = FakePad("video_0")
