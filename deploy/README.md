@@ -1,10 +1,15 @@
 # deploy/ — presence handoff (item 2)
 
 The runtime runs on **core** (the dev box) and reaches the robot daemon
-**over the network**; the CM4 receives **no persistent code**. The only
-CM4-side artifact is a *transient* guard unit started per handoff session.
-Design of record: [`docs/handoff-design.md`](../docs/handoff-design.md)
-(rev 2, operator-reviewed).
+**over the network**; the CM4 receives **no persistent code** from the
+handoff. The only handoff CM4-side artifact is a *transient* guard unit
+started per handoff session. Design of record:
+[`docs/handoff-design.md`](../docs/handoff-design.md) (rev 2, operator-reviewed).
+
+> **One exception — the boot torque enabler** (below): the permanent-controller
+> migration (D-M1) adds a minimal, *persistent* CM4 boot artifact so the head
+> does not droop once the CLI engine is retired. It is not part of the handoff
+> and is install-gated (a robot-state change).
 
 ## Pieces
 
@@ -12,6 +17,42 @@ Design of record: [`docs/handoff-design.md`](../docs/handoff-design.md)
 |---|---|
 | `handoff_orchestrate.py` | Core-side orchestrator: lease → guard → stop engine → run runtime (SessionFlow path) → heartbeat → guaranteed restore. `--target physical` for the robot, `--target sim` for the MuJoCo lane. |
 | `cm4_guard.sh` | Transient CM4 guard (`systemd-run --user`): if the handoff lease goes stale (core died), restores `reachy-runtime.service` — the boot torque-enabler re-holds the head. Never commands motion. |
+
+## Boot torque enabler (migration D-M1 — NOT part of the handoff)
+
+| File | Role |
+|---|---|
+| `cm4_boot_torque.sh` | CM4 oneshot: waits for the daemon, then `enable_motors()` (torque-on) via the SDK — mirrors the vendor's own boot pattern (`reachy-mini-cli sdk_transport.py:348-363`). **Torque only: no `wake_up`, no trajectory.** Strictly best-effort (always exits 0; never blocks boot). |
+| `reachy-boot-torque.service` | System oneshot unit (`User=pollen`, `After=reachy-backend-init.service`, `WantedBy=multi-user.target`) that runs the script at boot. |
+
+**Why it exists (Gap 1).** The wireless CM4 daemon boots with
+`motor_control_mode=disabled` and `--no-wake-up-on-start`; the CLI engine
+(`reachy-runtime.service`) is the *only* thing that calls `enable_motors()` at
+startup. With the engine retired (the migration's end state), nothing would
+torque the head at boot and it would droop ~24°. This oneshot is the boot
+droop backstop. Torque is daemon-held and survives the oneshot's exit.
+
+**Safety.** It enables torque and commands **no motion** — `wake_up` is physical
+head motion the vendor plays so the *engine* can move the head
+(`media_client.py:622-639`); a static holder does not play it. Any failure is
+logged and ignored (exit 0), so a missing SDK or a not-yet-ready daemon can
+never wedge boot.
+
+**Install (GATED — robot-state change; operator go required).** Not installed by
+this PR. To install on the CM4:
+
+```bash
+# copy artifacts (from a checkout on the CM4, or scp)
+sudo install -m 0755 deploy/cm4_boot_torque.sh /usr/local/bin/reachy-boot-torque.sh
+sudo install -m 0644 deploy/reachy-boot-torque.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable reachy-boot-torque.service
+# verify: reboot (or `sudo systemctl start reachy-boot-torque.service`), then
+#   systemctl status reachy-boot-torque.service   # expect "active (exited)"
+#   curl -s http://localhost:8000/api/motors/status   # expect {"mode":"enabled"}
+```
+
+Rationale + the droop/hand-back contract: [`docs/migration-permanent-controller.md`](../docs/migration-permanent-controller.md).
 
 ## Safety invariants (the droop lesson)
 
@@ -51,7 +92,9 @@ Tunables: `--heartbeat 60` (seconds between lease touches),
 
 ## What this does NOT do
 
-- No boot autostart anywhere (operator-started per session — D4).
+- No boot autostart of the *runtime* (operator-started per session — D4; D-M3
+  supervision revisits this). The boot torque enabler above is a separate,
+  migration-owned CM4 boot service — the one persistent CM4 artifact.
 - No code delivery to the CM4 (the guard is uploaded per session to the
   user-private state dir `~/.local/state/reachy/`, never `/tmp`, and is
   removed after; nothing is installed or enabled on the robot).
