@@ -1,0 +1,361 @@
+- generic [ref=f8e2]:
+  - generic [ref=f8e3]:
+    - generic [ref=f8e4]: "Announcement · OriNachum/reachy-mini-app · PR #6 · stack: main ← #2 (merged) ← #3 ← #4 ← #6"
+    - 'heading "Phase 1 runtime shipped: speech → decision → spool wired end-to-end, dry-run by construction — first physical motion executed safely, stewart-current telemetry proven" [level=1] [ref=f8e5]'
+    - paragraph [ref=f8e6]:
+      - text: A voice now becomes a validated decision that lands in the spool as a dry-run record —
+      - code [ref=f8e7]: execute()
+      - text: raises by construction — the robot moved under an operator-observed bounded session for the first time, and the daemon reports per-motor stewart currents, with the suite green at 102 + 10 subtests.
+    - generic [ref=f8e8]:
+      - 'generic "Full suite re-run 2026-12-25 after the enable_motors fix (was green before too): 102 passed + 10 subtests in 0.48 s — uv run --with pytest pytest tests/ -q" [ref=f8e9]': tests 102 + 10 subtests green · 0.48 s
+      - 'generic "After torque verification: currents [0,0,0,0,0,0] x3, motor_control_mode back to disabled, nb_error 0, gate HEALTHY; after upgrade loop ~47-49.7 Hz, :8000 + :8443 listening" [ref=f8e10]': unit at rest & healthy · nb_error 0 · gate HEALTHY
+      - 'generic "Known gaps are carried in the ''What stays open'' section below — bounded, never papered over: voice-out deferred, mic routing open, CLI pin open, plugin permanence open, fork upstream PR not started, #3/#4 merges awaiting the operator." [ref=f8e11]': known gaps → open items
+  - generic [ref=f8e12]:
+    - heading [level=2] [ref=f8e13]:
+      - text: Before & after
+      - 'button "Audience: operators and developers of the Reachy Mini x Jetson Thor program. Rows are user-visible behaviors; the after column shows the 2026-12-25 measured state and marks unresolved gaps in warn color — they are not hidden." [ref=f8e14]': i
+    - paragraph [ref=f8e15]: For operators and developers of the Reachy Mini × Jetson Thor program — one row per user-visible behavior.
+    - generic [ref=f8e16]:
+      - generic [ref=f8e17]: Aspect
+      - generic [ref=f8e18]: Before
+      - generic [ref=f8e19]: After (measured 2026-12-25)
+      - generic [ref=f8e20]: Unit state at program start
+      - generic "Facts file records no health-gated session start; the T6-retest blocker was construction reaching media_manager.py:228 only after the fix." [ref=f8e21]: daemon v1.9.0 baseline; no health-gated session start
+      - 'generic "Health after upgrade: v1.16.0, state running, ready=True, loop ~47-49.7 Hz, nb_error 0, IMU errors 0, :8000 + :8443 listening." [ref=f8e22]': "daemon v1.16.0 healthy before any acquire: running, ready=True, loop ~47-49.7 Hz, nb_error 0, IMU errors 0, :8000 + :8443 listening"
+      - generic [ref=f8e23]: Motion capability
+      - generic "SDK requires enable_motors() (pins targets to present pose + torque on, reachy_mini.py:631) BEFORE set_target; without it motor_control_mode stays 'disabled'." [ref=f8e24]: set_target alone did NOT move the robot — motor_control_mode stayed "disabled"
+      - generic [ref=f8e25]: "enable_motors() before the loop (4d197b0, +6 lines); mode flipped disabled → enabled; first off-neutral pose observed by operatorgap: decisions stay dry-run — execute() raises by construction; execution is Phase-4-gated"
+      - generic [ref=f8e26]: Telemetry
+      - generic "No stewart current readout existed before the patch." [ref=f8e27]: no stewart-current readout
+      - generic [ref=f8e28]: "GET /api/motors/stewart_current raw-reads IDs 11-16 (XL330-M288 Present Current, signed short, 1 [mA]); at rest [0,0,0,0,0,0] ×3, nb_error 0gap: patch lives in the installed package — a daemon update overwrites it; the fork carries re-application"
+      - generic [ref=f8e29]: Media path
+      - 'generic "T6-retest blocker: core''s GStreamer 1.24.2 (x86_64) had NO webrtcsrc/webrtcbin element; SDK venv probe: webrtcsrc available: False." [ref=f8e30]': "core's GStreamer 1.24.2 had no webrtcsrc/webrtcbin — webrtcsrc available: False; media construct blocked"
+      - generic [ref=f8e31]: "gst-plugin-webrtc built from gst-plugins-rs, user-local; probe: \"GstWebRTCClient initialized (bidirectional audio support)\"; full-media launch ran the scaffold demo loopgap: plugin permanence open (user-local + GST_PLUGIN_PATH_1_0 vs system-wide)"
+      - generic [ref=f8e32]: Verification discipline
+      - generic "Round-trip latency had no acceptance measurement before T6-acc." [ref=f8e33]: round-trip latency unmeasured; media failure surfaced as KeyError 'Producer reachymini not found.'
+      - 'generic "T6-acc acceptance (out-t6-acc/latency.json): full round-trip 1.468 s; dry-run.jsonl carries exactly 1 record; fork-remote file md5s == unit-live md5s == patched-copy md5s (verified by main agent 2026-12-25)." [ref=f8e34]': "T6-acc acceptance: full round-trip 1.468 s; dry-run.jsonl exactly 1 record; fork md5s == unit-live md5s == patched-copy md5s"
+  - generic [ref=f8e35]:
+    - heading [level=2] [ref=f8e36]:
+      - text: Key numbers — before → after
+      - button "Four before → after tiles. Every value comes from pr6-facts.md (recorded session data, 2026-12-25); hover or focus any tile for its measurement context." [ref=f8e37]: i
+    - generic [ref=f8e38]:
+      - 'generic "Suite growth across waves: 62/62 (B4b) -> 74/74 (B5) -> 84/84 (B6a) -> 102/102 (B6b). Per-wave counts: B2 10, B3 12, B4a 17, B4b 23, B5 12, B6a 10, B6b 18. Re-run 2026-12-25 after the enable_motors fix; was green before too." [ref=f8e39]':
+        - generic [ref=f8e40]:
+          - text: Test suite
+          - generic [ref=f8e41]: green
+        - generic [ref=f8e42]: 62 → 102
+        - generic [ref=f8e43]: +10 subtests · 0.48 s · waves B4b → B6b
+      - 'generic "T6-acc acceptance, out-t6-acc/latency.json (synthesized tone — no mic, no robot): realtime connect 0.039 s; transcription.completed +0.33 s; proposer 0.645 s; full round-trip 1.468 s." [ref=f8e44]':
+        - generic [ref=f8e45]:
+          - text: Round-trip latency
+          - generic [ref=f8e46]: T6-acc
+        - generic [ref=f8e47]: not measured → 1.468 s
+        - generic [ref=f8e48]: connect 0.039 s · transcription +0.33 s · proposer 0.645 s
+      - 'generic "Daemon venv upgraded, exactly three packages: reachy-mini 1.9.0 -> 1.16.0, pollen_bmi088_imu_library 1.0.0rc1 -> 1.1.0, starlette 0.52.1 -> 1.11.2. Rollback baseline pins confirmed installable." [ref=f8e49]':
+        - generic [ref=f8e50]:
+          - text: Daemon version
+          - generic [ref=f8e51]: unit venv
+        - generic [ref=f8e52]: 1.9.0 → 1.16.0
+        - generic [ref=f8e53]: + imu_library 1.0.0rc1 → 1.1.0 · starlette 0.52.1 → 1.11.2
+      - 'generic "At rest (motor mode disabled): [0,0,0,0,0,0] x3. Measured with torque on (bounded, operator-approved): [0,12,0,-14,0,0], [0,12,-8,-13,0,0], [0,12,0,-14,0,0] — stewart_2 (ID 12) holding +12 mA, stewart_4 (ID 14) holding -13/-14 mA, one stewart_3 sample -8 mA; sign = current direction." [ref=f8e54]':
+        - generic [ref=f8e55]:
+          - text: Stewart currents
+          - generic [ref=f8e56]: at rest vs holding
+        - generic [ref=f8e57]: 0 mA → up to 14 mA
+        - generic [ref=f8e58]: at rest [0,0,0,0,0,0] ×3 · torque-on samples reached ±14 mA
+  - generic [ref=f8e59]:
+    - heading [level=2] [ref=f8e60]:
+      - text: Request paths — what runs, what changed today
+      - 'button "Operator/caller path (top) and speech path (bottom) as wired by PR #6. Teal badges mark what changed on 2026-12-25 (enable_motors fix, host pin, webrtc plugin, telemetry endpoint, fork); muted badges mark steps the facts file records no change for today. Per-file byte identity is NOT claimed — diff vs base: 25 files, +4027/-2." [ref=f8e61]': i
+    - 'img "Two request paths. Top lane, session start: health gate, state, bounded acquire (host pin today), webrtc construct (plugin today), run loop with enable_motors then set_target (fix today), release, rest. Bottom lane, speech: realtime, proposer from gateway mesh-forwarded to orin Nemotron, validation, spool dry-run sink where execute() raises by construction. Daemon side: new stewart current endpoint and the fork, both from today." [ref=f8e63]':
+      - generic [ref=f8e64]: SESSION START — operator / caller path
+      - generic [ref=f8e65]:
+        - generic [ref=f8e67]: health gate
+        - generic [ref=f8e68]: running · ready=True
+        - generic [ref=f8e69]: nb_error 0
+        - 'generic "No change recorded for this step today in the facts file; it was built earlier in PR #6. Per-file byte identity is not claimed — diff vs base: 25 files, +4027/-2." [ref=f8e70]'
+        - generic [ref=f8e71]: no change today
+      - generic [ref=f8e72]:
+        - generic [ref=f8e74]: state
+        - generic [ref=f8e75]: unit state read
+        - generic [ref=f8e76]: before acquire
+        - 'generic "No change recorded for this step today in the facts file; it was built earlier in PR #6. Per-file byte identity is not claimed — diff vs base: 25 files, +4027/-2." [ref=f8e77]'
+        - generic [ref=f8e78]: no change today
+      - generic [ref=f8e79]:
+        - generic [ref=f8e81]: bounded acquire
+        - generic [ref=f8e82]: HTTP session acquire
+        - generic [ref=f8e83]: + host pin
+        - 'generic "Changed today — commit 1a2a801 (host pin): the daemon trusted-host guard rejects bare \"reachy-mini\" with HTTP 400 {\"detail\":\"Untrusted Host header\"}; only reachy-mini.local or IP literals are trusted." [ref=f8e84]'
+        - generic [ref=f8e85]: today · 1a2a801
+      - generic [ref=f8e86]:
+        - generic [ref=f8e88]: webrtc construct
+        - generic [ref=f8e89]: GstWebRTCClient(
+        - generic [ref=f8e90]: media_manager.py:228
+        - 'generic "Changed today — gst-plugin-webrtc built from gst-plugins-rs (net/webrtc), installed user-local as ~/.local/lib/gstreamer-1.0/libgstrswebrtc.so; needs GST_PLUGIN_PATH_1_0; the webrtc-streamer snap is unrelated. Probe: \"GstWebRTCClient initialized (bidirectional audio support)\"." [ref=f8e91]'
+        - generic [ref=f8e92]: today · plugin
+      - generic [ref=f8e93]:
+        - generic [ref=f8e95]: run loop
+        - generic [ref=f8e96]: enable_motors() then
+        - generic [ref=f8e97]: set_target
+        - 'generic "Changed today — commit 4d197b0 (enable_motors fix, +6 lines in main.py): the SDK requires enable_motors() (pins targets to present pose + torque on, reachy_mini.py:631) BEFORE set_target; without it motor_control_mode stays \"disabled\". Retest flipped it disabled -> enabled; off-neutral pose observed by operator." [ref=f8e98]'
+        - generic [ref=f8e99]: today · 4d197b0
+      - generic [ref=f8e100]:
+        - generic [ref=f8e102]: release
+        - generic [ref=f8e103]: media release
+        - generic [ref=f8e104]: session end
+        - 'generic "No change recorded today; SDK behavior recorded in the facts file: no_media connect POSTs /api/media/release (bounded, reachy_mini.py:348-357); posture moved media-up -> at-rest (media_released=true); both postures are gate-healthy." [ref=f8e105]'
+        - generic [ref=f8e106]: no change today
+      - generic [ref=f8e107]:
+        - generic [ref=f8e109]: rest
+        - generic [ref=f8e110]: disable_motors()
+        - generic [ref=f8e111]: neutral pose
+        - 'generic "No change recorded today; restoration ran through the existing no_media SDK client (/tmp/opencode/phase1-exec/rest_neutral.py): ~6 s neutral drive, then disable_motors(); motor mode disabled; antennas near neutral; head gravity-settled; daemon healthy." [ref=f8e112]'
+        - generic [ref=f8e113]: no change today
+      - generic [ref=f8e114]: SPEECH PATH — voice in, proposal out (dry-run)
+      - generic [ref=f8e115]:
+        - generic [ref=f8e117]: realtime
+        - generic [ref=f8e118]: lobes realtime · connect 0.039 s
+        - generic [ref=f8e119]: transcription.completed +0.33 s
+        - 'generic "No change recorded today; measured today under T6-acc (synthesized tone — no mic, no robot): VAD boundary reason \"silence\"." [ref=f8e120]'
+        - generic [ref=f8e121]: no change today
+      - generic [ref=f8e122]:
+        - generic [ref=f8e124]: proposer
+        - generic [ref=f8e125]: gateway -> orin Nemotron
+        - generic [ref=f8e126]: POST /v1/systemone · 0.645 s
+        - 'generic "No change recorded today; measured today: POST /v1/systemone -> 200 structured_decision in 0.645 s; mesh-forwarded to orin; gear -> \"hand\" @ confidence 0.9976; Nemotron NVFP4 8B; 0 named drops. Decider host: orin (D4, for now) — Thor''s Clef container cannot boot (GPU contention)." [ref=f8e127]'
+        - generic [ref=f8e128]: no change today
+      - generic [ref=f8e129]:
+        - generic [ref=f8e131]: validation
+        - generic [ref=f8e132]: spool validation bridge
+        - generic [ref=f8e133]: outcome "ok" · reason null
+        - 'generic "No change recorded today. Known observation carried: the dry-run record''s decision_summary.confidence is null because structured_decision nests confidence per-question — the bridge floor must read the nested shape." [ref=f8e134]'
+        - generic [ref=f8e135]: no change today
+      - generic [ref=f8e136]:
+        - generic [ref=f8e138]: spool dry-run sink
+        - generic [ref=f8e139]: execute() raises by construction
+        - generic [ref=f8e140]: "dry-run.jsonl: exactly 1 record"
+        - 'generic "Dry-run by construction: record \"dry-run — execution Phase-4-gated\"; execute() never reached by construction; dry-run.jsonl carries exactly 1 record." [ref=f8e141]'
+        - generic [ref=f8e142]: dry-run · Phase-4-gated
+      - generic [ref=f8e143]: DAEMON SIDE — unit CM4 @ 192.168.1.162
+      - generic [ref=f8e144]:
+        - generic [ref=f8e146]: GET /api/motors/stewart_current
+        - generic [ref=f8e147]: raw-reads IDs 11-16 (stewart_1..stewart_6)
+        - generic [ref=f8e148]: backend.py +18 · motors.py +18
+        - 'generic "Changed today — telemetry endpoint patch (local, installed reachy_mini 1.16.0 on the unit): RobotBackend.get_stewart_platform_current() raw-reads IDs 11-16 via ReachyMiniPyControlLoop.async_read_raw_bytes; backups *.bak-20261225." [ref=f8e149]'
+        - generic [ref=f8e150]: today · endpoint
+      - generic [ref=f8e151]:
+        - generic [ref=f8e153]: "fork: OriNachum/reachy_mini"
+        - generic [ref=f8e154]: branch stewart-current-telemetry
+        - generic [ref=f8e155]: from tag v1.16.0 · head 0e41ee6
+        - 'generic "Changed today — fork push (VERIFIED by main agent 2026-12-25, independent gh api + md5 + hunk compare): one commit on top of tag v1.16.0; 2 files +36/-0; fork-remote file md5s == unit-live md5s == patched-copy md5s; py_compile clean; repo pytest SKIPPED (uv sync cannot build pycairo on host — recorded, not papered); no upstream PR opened; fork default branch remains develop." [ref=f8e156]'
+        - generic [ref=f8e157]: today · fork
+      - generic [ref=f8e159]: changed today
+      - generic [ref=f8e161]: no change today
+      - generic [ref=f8e162]: "Today's commits: 4d197b0 enable_motors fix · 1a2a801 host pin · 608dd17 S10 log append · dee6264 S10 fork entry (head)."
+      - generic [ref=f8e163]: "\"No change today\" = the facts file records no change for that step today; it was built earlier in PR #6 or is upstream SDK behavior."
+      - generic [ref=f8e164]: The page does not claim per-file byte identity — the diff vs base is 25 files, +4027/-2.
+  - generic [ref=f8e165]:
+    - heading [level=2] [ref=f8e166]:
+      - text: Measured charts
+      - 'button "Three hand-drawn inline SVG charts, one scale each, one color pair page-wide: teal (--fp4) = measured values, muted = baseline/at-rest. Chart (c) ticks are reached current values only; sign of stewart current = bar direction." [ref=f8e167]': i
+    - heading [level=3] [ref=f8e168]:
+      - text: (a) Measured latency — T6-acc acceptance
+      - 'button "Source: out-t6-acc/latency.json, inspected by main agent. Synthesized tone — no mic, no robot. Earlier gateway smokes for context: B3 200 structured_decision 0.563 s; T8 0.704 s / 0.247 s." [ref=f8e169]': i
+    - 'img "Latency bars on one scale: realtime connect 0.039 seconds, transcription plus 0.33 seconds, proposer 0.645 seconds, full round-trip 1.468 seconds." [ref=f8e171]':
+      - generic [ref=f8e172]: one scale, seconds · bar length ∝ measured value
+      - generic [ref=f8e173]: realtime connect
+      - 'generic "realtime connect: 0.039 s (T6-acc, out-t6-acc/latency.json)" [ref=f8e174]'
+      - generic [ref=f8e175]: 0.039 s
+      - generic [ref=f8e176]: transcription
+      - generic "transcription.completed +0.33 s after connect; VAD boundary reason 'silence' (synthesized tone — no mic, no robot)" [ref=f8e177]
+      - generic [ref=f8e178]: +0.33 s
+      - generic [ref=f8e179]: proposer
+      - generic "POST /v1/systemone -> 200 structured_decision in 0.645 s; mesh-forwarded to orin; Nemotron NVFP4 8B; 0 named drops" [ref=f8e180]
+      - generic [ref=f8e181]: 0.645 s
+      - generic [ref=f8e182]: full round-trip
+      - 'generic "full round-trip: 1.468 s (T6-acc acceptance)" [ref=f8e183]'
+      - generic [ref=f8e184]: 1.468 s
+      - generic [ref=f8e185]: "Known observation: the dry-run record's decision_summary.confidence is null — structured_decision nests"
+      - generic [ref=f8e186]: confidence per-question; the bridge floor must read the nested shape.
+    - heading [level=3] [ref=f8e187]:
+      - text: (b) Test-count growth across waves
+      - 'button "Suite growth: 62/62 (B4b) -> 74/74 (B5) -> 84/84 (B6a) -> 102/102 (B6b). Per-wave counts: B2 10, B3 12, B4a 17, B4b 23, B5 12, B6a 10, B6b 18. Full suite re-run 2026-12-25: 102 passed + 10 subtests in 0.48 s." [ref=f8e188]': i
+    - 'img "Test count growth: 62 at B4b, 74 at B5, 84 at B6a, 102 at B6b." [ref=f8e190]':
+      - generic [ref=f8e191]: "0"
+      - 'generic "B4b: 62/62 passing" [ref=f8e192]'
+      - generic [ref=f8e193]: "62"
+      - generic [ref=f8e194]: B4b
+      - 'generic "B5: 74/74 passing" [ref=f8e195]'
+      - generic [ref=f8e196]: "74"
+      - generic [ref=f8e197]: B5
+      - 'generic "B6a: 84/84 passing" [ref=f8e198]'
+      - generic [ref=f8e199]: "84"
+      - generic [ref=f8e200]: B6a
+      - 'generic "B6b: 102/102 passing — full suite re-run 2026-12-25: 102 passed + 10 subtests in 0.48 s" [ref=f8e201]'
+      - generic [ref=f8e202]: "102"
+      - generic [ref=f8e203]: B6b
+      - generic [ref=f8e204]: one scale, tests passing · every bar a reached suite count
+    - heading [level=3] [ref=f8e205]:
+      - text: (c) Stewart currents — at rest vs torque-on
+      - 'button "XL330-M288 Present Current: address 126, size 2 bytes, signed short, unit 1 [mA] (Robotis eManual). Sign = current direction. Torque-on reads bounded, operator-approved (''Please do'', script torque_read_test.py): connect -> enable_motors() -> 3 reads while holding -> disable_motors() (finally-guaranteed)." [ref=f8e206]': i
+    - 'img "Diverging bars in milliamps. At rest every stewart motor reads 0 mA across three reads. With torque on: stewart 2 holds plus 12 mA in all three reads, stewart 3 reads minus 8 once, stewart 4 holds minus 14, minus 13, minus 14. Ticks are reached values only." [ref=f8e208]':
+      - generic [ref=f8e209]: at rest — motor mode disabled
+      - 'generic "At rest: {\"currents\":[0,0,0,0,0,0]} x3 — every motor 0 mA; nb_error unchanged (0), loop ~47-49 Hz" [ref=f8e210]'
+      - generic [ref=f8e211]: "[0,0,0,0,0,0] ×3 — every motor 0 mA"
+      - generic [ref=f8e212]: torque-on — bounded, operator-approved (3 reads)
+      - generic [ref=f8e213]: stewart_1 (ID 11)
+      - generic "0 mA — sample 1 reached zero" [ref=f8e214]
+      - generic "0 mA — sample 2 reached zero" [ref=f8e215]
+      - generic "0 mA — sample 3 reached zero" [ref=f8e216]
+      - generic [ref=f8e217]: stewart_2 (ID 12)
+      - 'generic "Sample 1: +12 mA — stewart_2 holding (read 1: [0,12,0,-14,0,0]); sign = current direction" [ref=f8e218]'
+      - generic [ref=f8e219]: "+12"
+      - 'generic "Sample 2: +12 mA (read 2: [0,12,-8,-13,0,0])" [ref=f8e220]'
+      - generic [ref=f8e221]: "+12"
+      - 'generic "Sample 3: +12 mA (read 3: [0,12,0,-14,0,0])" [ref=f8e222]'
+      - generic [ref=f8e223]: "+12"
+      - generic [ref=f8e224]: stewart_3 (ID 13)
+      - generic "0 mA — sample 1 reached zero" [ref=f8e225]
+      - 'generic "Sample 2: -8 mA — the one stewart_3 sample (read 2); sign = current direction" [ref=f8e226]'
+      - generic [ref=f8e227]: "-8"
+      - generic "0 mA — sample 3 reached zero" [ref=f8e228]
+      - generic [ref=f8e229]: stewart_4 (ID 14)
+      - 'generic "Sample 1: -14 mA — stewart_4 holding (read 1); sign = current direction" [ref=f8e230]'
+      - generic [ref=f8e231]: "-14"
+      - 'generic "Sample 2: -13 mA (read 2); sign = current direction" [ref=f8e232]'
+      - generic [ref=f8e233]: "-13"
+      - 'generic "Sample 3: -14 mA (read 3); sign = current direction" [ref=f8e234]'
+      - generic [ref=f8e235]: "-14"
+      - generic [ref=f8e236]: stewart_5 (ID 15)
+      - generic "0 mA — sample 1 reached zero" [ref=f8e237]
+      - generic "0 mA — sample 2 reached zero" [ref=f8e238]
+      - generic "0 mA — sample 3 reached zero" [ref=f8e239]
+      - generic [ref=f8e240]: stewart_6 (ID 16)
+      - generic "0 mA — sample 1 reached zero" [ref=f8e241]
+      - generic "0 mA — sample 2 reached zero" [ref=f8e242]
+      - generic "0 mA — sample 3 reached zero" [ref=f8e243]
+      - generic [ref=f8e244]: "-14"
+      - generic [ref=f8e245]: "-13"
+      - generic [ref=f8e246]: "-8"
+      - generic [ref=f8e247]: "0"
+      - generic [ref=f8e248]: "12"
+      - generic [ref=f8e249]: "unit: mA · every tick is a reached value · sign = current direction (bar side)"
+      - generic [ref=f8e250]: "after torque off: [0,0,0,0,0,0] ×3, motor_control_mode back to disabled, nb_error 0, gate HEALTHY."
+  - generic [ref=f8e251]:
+    - heading [level=2] [ref=f8e252]:
+      - text: Timeline — 2026-12-25
+      - button "Order of the day's steps as recorded in pr6-facts.md. The facts file records no per-step timestamps — times are unmeasured and are not shown." [ref=f8e253]: i
+    - list [ref=f8e254]:
+      - listitem [ref=f8e255]:
+        - text: "Version alignment — daemon venv upgraded, exactly three packages: reachy-mini 1.9.0 → 1.16.0, pollen_bmi088_imu_library 1.0.0rc1 → 1.1.0, starlette 0.52.1 → 1.11.2. Rollback baseline pinned and confirmed installable."
+        - generic [ref=f8e256]: "health after upgrade: v1.16.0, running, ready=True, loop ~47-49.7 Hz, nb_error 0, IMU errors 0, :8000 + :8443 listening"
+      - listitem [ref=f8e257]:
+        - text: T6-retest — original KeyError 'Producer reachymini not found.' ABSENT (instrumented grep count 0); construction reached media_manager.py:228 GstWebRTCClient( — past the producer lookup.
+        - generic [ref=f8e258]: "host pin (1a2a801): trusted-host guard rejects bare \"reachy-mini\" with HTTP 400 {\"detail\":\"Untrusted Host header\"}; only reachy-mini.local or IP literals trusted"
+      - listitem [ref=f8e259]:
+        - text: Plugin build — gst-plugin-webrtc built from gst-plugins-rs (net/webrtc), installed user-local as ~/.local/lib/gstreamer-1.0/libgstrswebrtc.so; needs GST_PLUGIN_PATH_1_0; the webrtc-streamer snap is unrelated.
+        - generic [ref=f8e260]: "probe: \"GstWebRTCClient initialized (bidirectional audio support)\""
+      - listitem [ref=f8e261]:
+        - text: "First motion + fix — launch via webrtc full-media path; scaffold demo loop ran; set_target did NOT move the robot. Root cause: the SDK requires enable_motors() BEFORE set_target (reachy_mini.py:631); without it motor_control_mode stays \"disabled\". Fix: enable_motors() before the control loop in main.py (+6 lines)."
+        - generic [ref=f8e262]: "commit 4d197b0 · retest: motor_control_mode flipped disabled → enabled; off-neutral pose observed by operator; daemon healthy throughout"
+      - listitem [ref=f8e263]:
+        - text: "Rest restoration — one-shot REST goto/set_target after app exit did NOT servo or persist targets (target_*: null); the SDK client's continuous set_target path DID move the robot — the two paths are not equivalent. Restored via no_media SDK client (/tmp/opencode/phase1-exec/rest_neutral.py)."
+        - generic [ref=f8e264]: ~6 s neutral drive, then disable_motors(); motor mode disabled; antennas near neutral; head gravity-settled; daemon healthy
+      - listitem [ref=f8e265]:
+        - text: "Telemetry patch — RobotBackend.get_stewart_platform_current() raw-reads IDs 11-16 (stewart_1..stewart_6) via ReachyMiniPyControlLoop.async_read_raw_bytes; new GET /api/motors/stewart_current → {\"currents\":[six ints]} (XL330-M288 Present Current: address 126, signed short, 1 [mA])."
+        - generic [ref=f8e266]: "files: daemon/backend/robot/backend.py + daemon/app/routers/motors.py · backups *.bak-20261225"
+      - listitem [ref=f8e267]:
+        - text: "Torque verification — bounded, operator-approved (\"Please do\", script torque_read_test.py): connect → enable_motors() → 3 reads while holding → disable_motors() (finally-guaranteed)."
+        - generic [ref=f8e268]: "reads: [0,12,0,-14,0,0], [0,12,-8,-13,0,0], [0,12,0,-14,0,0] · after torque off: [0,0,0,0,0,0] ×3, gate HEALTHY"
+      - listitem [ref=f8e269]:
+        - text: Fork push — bare edits to the installed package are overwritten by a daemon update, so the patch was forked as OriNachum/reachy_mini, branch stewart-current-telemetry from tag v1.16.0.
+        - generic [ref=f8e270]: head 0e41ee69eaf8583ede459b389d164f08526a1a6b · one commit on top of v1.16.0 · 2 files +36/-0 · md5s match unit-live · commits 608dd17 (S10 log) + dee6264 (S10 fork entry)
+    - paragraph [ref=f8e271]: Order as recorded in pr6-facts.md; the facts file records no per-step timestamps — times unmeasured, not shown.
+  - generic [ref=f8e272]:
+    - heading [level=2] [ref=f8e273]:
+      - text: What stays open
+      - button "The facts file's open-items section, reproduced bounded and never papered over. These are known gaps, not surprises." [ref=f8e274]: i
+    - list [ref=f8e275]:
+      - 'listitem "Plan recorded: single 440 Hz / 0.5 s / 0.2-amp tone, audio-only, zero motion, verify upload + {\"status\": \"ok\"}." [ref=f8e276]': "T7 voice-out live measurement deferred — needs an intentional speaker moment; plan recorded: single 440 Hz / 0.5 s / 0.2-amp tone, audio-only, zero motion, verify upload + {\"status\": \"ok\"}."
+      - listitem [ref=f8e277]: Mic routing unresolved — whether the XVF3800 on core's USB is the robot's array or core's own; settles Placement A audio source; build is NOT blocked.
+      - listitem [ref=f8e278]: CLI base-version bump open — reachy-mini-cli pins reachy-mini>=1.9.0,<1.10 while the unit now runs 1.16.0 (unit has reachy-mini-cli 0.54.0 at ~/.local/bin/reachy).
+      - listitem [ref=f8e279]: Plugin permanence open — user-local + GST_PLUGIN_PATH_1_0 vs system-wide install; whether to strip the large .so.
+      - listitem [ref=f8e280]: Daemon fork — upstream PR not started; until then a daemon update overwrites the local patch.
+      - listitem [ref=f8e281]: "Merges of #3/#4 awaiting the operator's word."
+  - generic [ref=f8e282]:
+    - heading [level=2] [ref=f8e283]:
+      - text: Files — area-level summary
+      - 'button "Area-level summary of the PR #6 diff (25 files changed, +4027/-2) — not a diff dump. The facts file enumerates the areas below; the full file list lives in the PR diff." [ref=f8e284]': i
+    - table [ref=f8e286]:
+      - rowgroup [ref=f8e287]:
+        - row [ref=f8e288]:
+          - columnheader "Area" [ref=f8e289]
+          - columnheader "Change" [ref=f8e290]
+          - columnheader "Effect" [ref=f8e291]
+        - row [ref=f8e292]:
+          - 'cell "Facts file: ''Fix: enable_motors() before the control loop in main.py (+6 lines) — commit 4d197b0''." [ref=f8e293]': Runtime entry (main.py)
+          - cell "enable_motors() added before the control loop, +6 lines (commit 4d197b0)." [ref=f8e294]: enable_motors() before the control loop, +6 lines
+          - cell "motor_control_mode disabled → enabled; first physical motion possible" [ref=f8e295]
+        - row [ref=f8e296]:
+          - 'cell "Spool sink: dry-run record ''dry-run — execution Phase-4-gated''; execute() never reached by construction; dry-run.jsonl carries exactly 1 record." [ref=f8e297]': Spool bridge + sink
+          - 'cell "Dry-run sink wired: record ''dry-run — execution Phase-4-gated''; execute() never reached by construction." [ref=f8e298]': dry-run sink; execute() raises by construction; dry-run.jsonl exactly 1 record
+          - cell "decisions logged, never executed — execution stays Phase-4-gated" [ref=f8e299]
+        - row [ref=f8e300]:
+          - 'cell "Gateway: POST /v1/systemone via http://thor:8000 mesh-forwards to orin -> nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4; bearer key in-process only, never printed." [ref=f8e301]': Decider wiring
+          - cell "POST /v1/systemone mesh-forwarded thor:8000 -> orin -> Nemotron NVFP4 8B." [ref=f8e302]: gateway → mesh → orin Nemotron NVFP4 8B
+          - cell "200 structured_decision in 0.645 s; gear → \"hand\" @ 0.9976; 0 named drops" [ref=f8e303]
+        - row [ref=f8e304]:
+          - 'cell "Patch file 1: daemon/backend/robot/backend.py — get_stewart_platform_current() raw-reads IDs 11-16 via ReachyMiniPyControlLoop.async_read_raw_bytes. Fork diff: backend.py +18." [ref=f8e305]': Daemon backend (backend.py, +18)
+          - cell "RobotBackend.get_stewart_platform_current() raw-reads IDs 11-16 (stewart_1..stewart_6)." [ref=f8e306]: get_stewart_platform_current() raw-reads IDs 11-16
+          - cell "per-motor stewart current readable from the unit" [ref=f8e307]
+        - row [ref=f8e308]:
+          - 'cell "Patch file 2: daemon/app/routers/motors.py — new GET /api/motors/stewart_current -> {\"currents\":[six ints]}. Fork diff: motors.py +18." [ref=f8e309]': Daemon router (motors.py, +18)
+          - 'cell "New endpoint GET /api/motors/stewart_current returning {\"currents\":[six ints]}." [ref=f8e310]': "GET /api/motors/stewart_current → {\"currents\":[six ints]}"
+          - cell "telemetry endpoint live on the unit (backups *.bak-20261225)" [ref=f8e311]
+        - row [ref=f8e312]:
+          - 'cell "Commits 608dd17 (S10 log append) and dee6264 (S10 fork entry) — head dee6264. Evidence: docs/phase1-integrate.md §10." [ref=f8e313]': Docs (S10)
+          - cell "608dd17 S10 log append; dee6264 S10 fork entry (head of phase/1-exec)." [ref=f8e314]: S10 log append + fork entry
+          - cell "docs/phase1-integrate.md §10 records the day + the fork" [ref=f8e315]
+        - row [ref=f8e316]:
+          - 'cell "Per-wave test counts: B2 10, B3 12, B4a 17, B4b 23, B5 12, B6a 10, B6b 18." [ref=f8e317]': Tests
+          - cell "Wave counts B2 10 -> B6b 18; suite 62 -> 74 -> 84 -> 102." [ref=f8e318]: waves B2 10 → B6b 18; suite 62 → 102
+          - 'cell "suite green: 102 passed + 10 subtests in 0.48 s" [ref=f8e319]'
+        - row [ref=f8e320]:
+          - 'cell "Fork: OriNachum/reachy_mini, branch stewart-current-telemetry from tag v1.16.0; one commit on top of the tag; 2 files +36/-0." [ref=f8e321]': Fork (OriNachum/reachy_mini)
+          - cell "branch stewart-current-telemetry from tag v1.16.0; one commit on top; 2 files +36/-0." [ref=f8e322]: branch stewart-current-telemetry; 2 files +36/-0
+          - cell "patch survives a daemon update; re-application path recorded" [ref=f8e323]
+    - paragraph [ref=f8e324]: "Diff vs base totals: 25 files changed, +4027 / -2. The facts file enumerates the areas above, not the full file list — that lives in the PR diff."
+  - generic [ref=f8e325]:
+    - heading [level=2] [ref=f8e326]:
+      - text: Rollback
+      - 'button "Rollback paths recorded in pr6-facts.md: the unit venv baseline file, the daemon patch backups, and the fork branch for re-application after any daemon update." [ref=f8e327]': i
+    - generic [ref=f8e328]:
+      - 'generic "Rollback baseline: /home/pollen/daemon-venv-baseline-20261225-110038.txt; pins confirmed installable." [ref=f8e329]':
+        - text: Unit venv baseline
+        - code [ref=f8e330]: /home/pollen/daemon-venv-baseline-20261225-110038.txt
+        - text: "pins confirmed installable: reachy-mini 1.9.0 · pollen_bmi088_imu_library 1.0.0rc1 · starlette 0.52.1"
+      - 'generic "Telemetry patch files: daemon/backend/robot/backend.py + daemon/app/routers/motors.py; backups *.bak-20261225. Restore to remove the endpoint." [ref=f8e331]':
+        - text: Daemon patch backups
+        - code [ref=f8e332]: "*.bak-20261225"
+        - text: for backend.py + motors.py — restore to remove the telemetry endpoint
+      - generic "A daemon update overwrites the local patch — re-apply from OriNachum/reachy_mini branch stewart-current-telemetry (head 0e41ee69eaf8583ede459b389d164f08526a1a6b, one commit on top of tag v1.16.0, 2 files +36/-0). Upstream PR not started; fork default branch remains develop; repo pytest SKIPPED (uv sync cannot build pycairo on host — recorded, not papered)." [ref=f8e333]:
+        - text: Fork branch for re-application
+        - code [ref=f8e334]: OriNachum/reachy_mini
+        - text: "@"
+        - code [ref=f8e335]: stewart-current-telemetry
+        - text: — a daemon update overwrites the local patch; re-apply from here
+  - contentinfo [ref=f8e336]:
+    - text: "PR:"
+    - link "github.com/OriNachum/reachy-mini-app/pull/6" [ref=f8e337] [cursor=pointer]:
+      - /url: https://github.com/OriNachum/reachy-mini-app/pull/6
+    - text: (OPEN) · head
+    - code [ref=f8e338]: dee6264
+    - text: "(branch phase/1-exec) · base phase/1-integrate · 25 files, +4027/-2 Evidence:"
+    - code [ref=f8e339]: /tmp/opencode/phase1-exec/daemon-fork-report.md
+    - text: ·
+    - code [ref=f8e340]: out-t6-acc/latency.json
+    - text: ·
+    - code [ref=f8e341]: docs/phase1-integrate.md
+    - text: "§10 · facts:"
+    - code [ref=f8e342]: pr6-facts.md
+    - text: (recorded 2026-12-25)

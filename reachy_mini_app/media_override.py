@@ -136,6 +136,12 @@ def _build_video_chain(client: GstWebRTCClient, pad, caps) -> bool:
 
     created = []
     try:
+        client.logger.info(
+            "media_override: pad %r caps=%s → planned chain: %s",
+            pad.get_name(),
+            _caps_brief(caps),
+            " → ".join(elements),
+        )
         for name in elements:
             element = Gst.ElementFactory.make(name)
             if element is None:
@@ -154,8 +160,12 @@ def _build_video_chain(client: GstWebRTCClient, pad, caps) -> bool:
         client._appsink_video.sync_state_with_parent()
     except Exception as exc:  # noqa: BLE001
         client.logger.warning(
-            "media_override: video chain build failed (%s) — degrading by name",
+            "media_override: video chain build failed (%s) — pad %r caps=%s, "
+            "planned=%s — degrading by name",
             exc,
+            pad.get_name(),
+            _caps_brief(caps),
+            " → ".join(elements) if elements else "<none>",
         )
         for element in created:
             try:

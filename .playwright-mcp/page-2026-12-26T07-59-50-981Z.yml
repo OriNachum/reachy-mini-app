@@ -1,0 +1,406 @@
+- generic [ref=e2]:
+  - generic [ref=e3]:
+    - generic [ref=e4]: "Announcement · OriNachum/reachy-mini-app · PR #6 · stack: main ← #2 (merged) ← #3 ← #4 ← #6"
+    - 'heading "Phase 1 runtime shipped: speech → decision → spool wired end-to-end, dry-run by construction — SessionFlow now waits for the media producer, suite green at 107, performance program measured" [level=1] [ref=e5]'
+    - paragraph [ref=e6]:
+      - text: A voice becomes a validated decision that lands in the spool as a dry-run record —
+      - code [ref=e7]: execute()
+      - text: raises by construction. The head now carries a SessionFlow producer-readiness wait that closes the wave-2
+      - code [ref=e8]: KeyError 'Producer reachymini not found.'
+      - text: "race, and a four-wave performance program is measured: control loop, gateway round-trips, telemetry overhead, motion, and voice-out. Full suite green at 107 tests."
+    - generic [ref=e9]:
+      - 'generic "Full suite re-run after the SessionFlow producer-readiness wait (commit fb7ce76): 107 tests green. Suite growth across the program: 62 -> 74 -> 84 -> 102 -> 107." [ref=e10]': tests 107 green · 62 → 107 across the program
+      - 'generic "Head fb7ce76 (branch phase/1-exec). Diff vs base phase/1-integrate...phase/1-exec: 25 files, +4217 / -2. Supersedes the stale page pinned to dee6264." [ref=e11]': head fb7ce76 · 25 files · +4217 / -2
+      - 'generic "Wave-1 safe baseline: control loop 60x1 Hz, frequency mean 49.656 Hz (stdev 0.047), period 20.0005 ms, nb_error 0. Gateway round-trips N=10 all HTTP 200 structured_decision, gear hand @ confidence 0.9974." [ref=e12]': perf waves 1-4 measured · loop 49.656 Hz
+      - 'generic "Known gaps are carried in the ''What stays open'' section below — bounded, never papered over: the 4.61-degree F9 mechanism is parked, the SessionFlow readiness wait has no live reproduction, black formatting drift is a separate hygiene item. Resolved since the stale page: T7 audibility confirmed, F9 classified, mic routing settled, CLI pin fixed (PR #188)." [ref=e13]': known gaps → open items
+  - generic [ref=e14]:
+    - heading [level=2] [ref=e15]:
+      - text: Before & after
+      - 'button "Audience: operators and developers of the Reachy Mini x Jetson Thor program. Rows are user-visible behaviors; the after column shows the current-head (fb7ce76) measured state and marks unresolved gaps in warn color — they are not hidden." [ref=e16]': i
+    - paragraph [ref=e17]: For operators and developers of the Reachy Mini × Jetson Thor program — one row per user-visible behavior.
+    - generic [ref=e18]:
+      - generic [ref=e19]: Aspect
+      - generic [ref=e20]: Before
+      - generic [ref=e21]: After (current head fb7ce76)
+      - generic [ref=e22]: Unit state at program start
+      - generic "Facts file records no health-gated session start; the T6-retest blocker was construction reaching the producer lookup only after the fix." [ref=e23]: daemon v1.9.0 baseline; no health-gated session start
+      - 'generic "Health after upgrade: v1.16.0, state running, ready=True, loop ~47-49.7 Hz, nb_error 0, IMU errors 0, :8000 + :8443 listening." [ref=e24]': "daemon v1.16.0 healthy before any acquire: running, ready=True, loop ~47-49.7 Hz, nb_error 0, IMU errors 0, :8000 + :8443 listening"
+      - generic [ref=e25]: Motion capability
+      - generic "SDK requires enable_motors() (pins targets to present pose + torque on, reachy_mini.py:631) BEFORE set_target; without it motor_control_mode stays 'disabled'." [ref=e26]: set_target alone did NOT move the robot — motor_control_mode stayed "disabled"
+      - generic [ref=e27]: "enable_motors() before the loop (4d197b0); mode flipped disabled → enabled; first off-neutral pose observed by operatorgap: decisions stay dry-run — execute() raises by construction; execution is Phase-4-gated"
+      - generic [ref=e28]: Telemetry
+      - generic "No stewart current readout existed before the patch." [ref=e29]: no stewart-current readout
+      - generic [ref=e30]: "GET /api/motors/stewart_current raw-reads IDs 11-16 (XL330-M288 Present Current, signed short, 1 [mA]); at rest [0,0,0,0,0,0]; wave-1 overhead reads [0,0,0,0,0,0] in all 50 GETsgap: patch lives in the installed package — a daemon update overwrites it; the fork carries re-application"
+      - generic [ref=e31]: Media path
+      - 'generic "T6-retest blocker: core''s GStreamer 1.24.2 (x86_64) had NO webrtcsrc/webrtcbin element; SDK venv probe: webrtcsrc available: False." [ref=e32]': "core's GStreamer 1.24.2 had no webrtcsrc/webrtcbin — webrtcsrc available: False; media construct blocked"
+      - generic [ref=e33]: "gst-plugin-webrtc built from gst-plugins-rs, user-local; probe: \"GstWebRTCClient initialized (bidirectional audio support)\"; full-media launch ran the scaffold demo loopgap: plugin permanence open (user-local + GST_PLUGIN_PATH_1_0 vs system-wide)"
+      - generic [ref=e34]: Session start — producer readiness
+      - 'generic "Wave-2 measurement: a FRESH acquire answers :8443 in ~0.004 s, but the daemon''s ''reachymini'' media producer registers slightly LATER. The SDK''s WebRTC construction calls find_producer_peer_id_by_name(host, 8443, ''reachymini'') (media_manager.py:224 -> webrtc_utils.py:287) and raises KeyError ''Producer reachymini not found.'' if it runs too early." [ref=e35]': fresh acquire answers :8443 in ~0.004 s, but the "reachymini" media producer registers slightly later — construction ran too early and raised KeyError 'Producer reachymini not found.' (media_manager.py:224 → webrtc_utils.py:287)
+      - generic [ref=e36]: "SessionFlow.wait_for_producer() polls the SDK's own get_producer_list(host, 8443) until \"reachymini\" appears — bounded (timeout 10.0 s, poll 0.25 s), anchored on wlan_ip:8443 (reachy_mini.py:397, media_manager.py:173); wired into launch() + main.py; injectable producer_ready probe keeps tests network-freegap: live fresh-acquire → construct reproduction not run (state-changing); logic proven by 107 tests"
+      - generic [ref=e37]: Voice-out (T7)
+      - generic "Voice-out was deferred pending an intentional speaker moment; no measured speaker path existed before." [ref=e38]: voice-out deferred; no measured speaker path
+      - generic [ref=e39]: "synthesize_tone(440, 0.5) → 24044-byte WAV; upload 200 in 68.3 ms; play_sound 200 in 59.7 ms; DELETE 200 in 18.5 ms; ZERO acquire POSTsoperator heard the 440 Hz re-play: \"I heard 3 beeps. A bit weak.\" — audible but faint, consistent with the intentional 0.2-amplitude setting (voice_out.py:70)"
+      - generic [ref=e40]: Verification discipline
+      - generic "Round-trip latency had no acceptance measurement before T6-acc." [ref=e41]: round-trip latency unmeasured; media failure surfaced as KeyError 'Producer reachymini not found.'
+      - 'generic "T6-acc acceptance (out-t6-acc/latency.json): full round-trip 1.468 s; dry-run.jsonl carries exactly 1 record; fork-remote file md5s == unit-live md5s == patched-copy md5s (verified by main agent 2026-12-25)." [ref=e42]': "T6-acc acceptance: full round-trip 1.468 s; dry-run.jsonl exactly 1 record; fork md5s == unit-live md5s == patched-copy md5s"
+  - generic [ref=e43]:
+    - heading [level=2] [ref=e44]:
+      - text: Key numbers — measured
+      - button "Measured tiles from the performance program (waves 1-4) and the suite. Every value is a reached measurement recorded in docs/phase1-integrate.md §10 and this session's runs; hover or focus any tile for its measurement context. Teal = measured." [ref=e45]: i
+    - generic [ref=e46]:
+      - 'generic "Suite growth across the program: 62 -> 74 -> 84 -> 102 -> 107. Full suite re-run after the SessionFlow producer-readiness wait (commit fb7ce76): 107 tests green." [ref=e47]':
+        - generic [ref=e48]:
+          - text: Test suite
+          - generic [ref=e49]: green
+        - generic [ref=e50]: 62 → 107
+        - generic [ref=e51]: growth 62 → 74 → 84 → 102 → 107
+      - 'generic "Wave-1 safe baseline: control loop 60x1 Hz. Frequency mean 49.656 Hz (stdev 0.047, min 49.501, max 49.762); period 20.0005 ms mean (stdev 0.011); nb_error 0." [ref=e52]':
+        - generic [ref=e53]:
+          - text: Control loop
+          - generic [ref=e54]: wave 1
+        - generic [ref=e55]: 49.656 Hz
+        - generic [ref=e56]: period 20.0005 ms · nb_error 0 · stdev 0.047
+      - 'generic "Wave-1 gateway round-trips: N=10, all 10x HTTP 200 structured_decision, 0 named drops, gear ''hand'' @ confidence 0.9974. Latency mean 0.2586 s / median 0.211 s / p95 0.677 s / min 0.204 s." [ref=e57]':
+        - generic [ref=e58]:
+          - text: Gateway round-trip
+          - generic [ref=e59]: wave 1
+        - generic [ref=e60]: mean 0.2586 s
+        - generic [ref=e61]: median 0.211 · p95 0.677 · min 0.204 s · N=10 all 200
+      - 'generic "Wave-1 telemetry overhead: 50 GETs to /api/motors/stewart_current — mean 23.71 ms, median 23.26 ms, p95 29.59 ms. Currents [0,0,0,0,0,0] in all 50 reads." [ref=e62]':
+        - generic [ref=e63]:
+          - text: Telemetry overhead
+          - generic [ref=e64]: wave 1
+        - generic [ref=e65]: 23.71 ms
+        - generic [ref=e66]: median 23.26 · p95 29.59 · currents [0×6] in all 50
+      - 'generic "T6-acc acceptance (earlier, out-t6-acc/latency.json): full round-trip 1.468 s; dry-run.jsonl carries exactly 1 record." [ref=e67]':
+        - generic [ref=e68]:
+          - text: Round-trip
+          - generic [ref=e69]: T6-acc
+        - generic [ref=e70]: 1.468 s
+        - generic [ref=e71]: full round-trip · dry-run exactly 1 record
+      - 'generic "Wave-4 voice-out: synthesize_tone(440, 0.5) -> 24044-byte WAV; upload 200 in 68.3 ms; play_sound 200 in 59.7 ms; DELETE 200 in 18.5 ms; ZERO acquire POSTs. T7 audibility closed: operator heard the 440 Hz re-play." [ref=e72]':
+        - generic [ref=e73]:
+          - text: Voice-out
+          - generic [ref=e74]: wave 4 · T7
+        - generic [ref=e75]: 440 Hz audible
+        - generic [ref=e76]: upload 68.3 ms · play 59.7 ms · DELETE 18.5 ms
+  - generic [ref=e77]:
+    - heading [level=2] [ref=e78]:
+      - text: "Request paths — what runs, what changed in PR #6"
+      - 'button "Operator/caller path (top) and speech path (bottom) as wired by PR #6. Teal badges mark what changed in the PR (host pin, producer-readiness wait, plugin, enable_motors, telemetry endpoint, fork); muted badges mark steps built earlier in the PR. Head fb7ce76; diff vs base phase/1-integrate...phase/1-exec: 25 files, +4217/-2." [ref=e79]': i
+    - 'img "Two request paths. Top lane, session start: health gate, state, bounded acquire (host pin), wait_for_producer (new, polls get_producer_list on port 8443 until reachymini appears), webrtc construct (producer lookup guarded), run loop with enable_motors then set_target, release, rest. Bottom lane, speech: realtime, proposer to gateway mesh-forwarded to orin Nemotron, validation, spool dry-run sink where execute() raises by construction. Daemon side: stewart current endpoint and the fork." [ref=e81]':
+      - generic [ref=e82]: SESSION START — operator / caller path
+      - generic [ref=e83]:
+        - generic [ref=e85]: health gate
+        - generic [ref=e86]: running · ready=True
+        - generic [ref=e87]: nb_error 0
+        - 'generic "Built earlier in PR #6; no change for the readiness step. Diff vs base: 25 files, +4217/-2." [ref=e88]'
+        - generic [ref=e89]: earlier
+      - generic [ref=e90]:
+        - generic [ref=e92]: state
+        - generic [ref=e93]: unit state read
+        - generic [ref=e94]: before acquire
+        - 'generic "Built earlier in PR #6; no change for the readiness step. Diff vs base: 25 files, +4217/-2." [ref=e95]'
+        - generic [ref=e96]: earlier
+      - generic [ref=e97]:
+        - generic [ref=e99]: bounded acquire
+        - generic [ref=e100]: HTTP session acquire
+        - generic [ref=e101]: + host pin
+        - 'generic "Changed in PR #6 — commit 1a2a801 (host pin): the daemon trusted-host guard rejects bare \"reachy-mini\" with HTTP 400 {\"detail\":\"Untrusted Host header\"}; only reachy-mini.local or IP literals are trusted." [ref=e102]'
+        - generic [ref=e103]: "PR #6 · 1a2a801"
+      - generic [ref=e104]:
+        - generic [ref=e106]: wait_for_producer
+        - generic [ref=e107]: poll get_producer_list
+        - generic [ref=e108]: :8443 until reachymini
+        - 'generic "NEW headline — commit fb7ce76: SessionFlow.wait_for_producer() polls the SDK''s OWN get_producer_list(host, 8443) until a producer named \"reachymini\" appears — bounded (timeout 10.0 s, poll interval 0.25 s), anchored on the daemon''s wlan_ip:8443 (reachy_mini.py:397, media_manager.py:173). Wired into launch() (before app_factory) and main.py (after prepare(), before wrapped_run). An injectable producer_ready probe keeps the test suite network-free. media_available (/api/media/status) is deliberately NOT used — it reports pipeline-up, which can be true BEFORE the producer registers." [ref=e109]'
+        - generic [ref=e110]: fb7ce76 · bounded
+      - generic [ref=e111]:
+        - generic [ref=e113]: webrtc construct
+        - generic [ref=e114]: producer lookup :8443
+        - generic [ref=e115]: media_manager.py:224
+        - 'generic "The SDK''s WebRTC construction calls find_producer_peer_id_by_name(host, 8443, \"reachymini\") (media_manager.py:224 -> webrtc_utils.py:287) and raises KeyError ''Producer reachymini not found.'' if it runs too early; wait_for_producer now guarantees the producer is registered first. Plugin: gst-plugin-webrtc built from gst-plugins-rs, user-local; probe: \"GstWebRTCClient initialized (bidirectional audio support)\"." [ref=e116]'
+        - generic [ref=e117]: guarded · plugin
+      - generic [ref=e118]:
+        - generic [ref=e120]: run loop
+        - generic [ref=e121]: enable_motors() then
+        - generic [ref=e122]: set_target
+        - 'generic "Changed in PR #6 — commit 4d197b0 (enable_motors fix): the SDK requires enable_motors() (pins targets to present pose + torque on, reachy_mini.py:631) BEFORE set_target; without it motor_control_mode stays \"disabled\". Retest flipped it disabled -> enabled; off-neutral pose observed by operator." [ref=e123]'
+        - generic [ref=e124]: "PR #6 · 4d197b0"
+      - generic [ref=e125]:
+        - generic [ref=e127]: release
+        - generic [ref=e128]: media release
+        - generic [ref=e129]: session end
+        - 'generic "Built earlier in PR #6: no_media connect POSTs /api/media/release (bounded, reachy_mini.py:348-357); posture moved media-up -> at-rest (media_released=true); both postures are gate-healthy." [ref=e130]'
+        - generic [ref=e131]: earlier
+      - generic [ref=e132]:
+        - generic [ref=e134]: rest
+        - generic [ref=e135]: disable_motors()
+        - generic [ref=e136]: neutral pose
+        - 'generic "Built earlier in PR #6: restoration ran through the existing no_media SDK client — neutral drive, then disable_motors(); motor mode disabled; antennas near neutral; head gravity-settled; daemon healthy." [ref=e137]'
+        - generic [ref=e138]: earlier
+      - generic [ref=e139]: SPEECH PATH — voice in, proposal out (dry-run)
+      - generic [ref=e140]:
+        - generic [ref=e142]: realtime
+        - generic [ref=e143]: lobes realtime · voice in
+        - generic [ref=e144]: VAD boundary reason "silence"
+        - 'generic "Built earlier in PR #6; measured under T6-acc with a synthesized tone (no mic, no robot)." [ref=e145]'
+        - generic [ref=e146]: earlier
+      - generic [ref=e147]:
+        - generic [ref=e149]: proposer
+        - generic [ref=e150]: gateway -> orin Nemotron
+        - generic [ref=e151]: 200 structured_decision
+        - 'generic "Wave-1 gateway round-trips: N=10, all 10x HTTP 200 structured_decision, 0 named drops, gear ''hand'' @ confidence 0.9974, latency mean 0.2586 s. Mesh-forwarded to orin Nemotron NVFP4 8B." [ref=e152]'
+        - generic [ref=e153]: wave 1 · 0.9974
+      - generic [ref=e154]:
+        - generic [ref=e156]: validation
+        - generic [ref=e157]: spool validation bridge
+        - generic [ref=e158]: outcome "ok" · reason null
+        - 'generic "Built earlier in PR #6. Known observation carried: the dry-run record''s decision_summary.confidence is null because structured_decision nests confidence per-question — the bridge floor must read the nested shape." [ref=e159]'
+        - generic [ref=e160]: earlier
+      - generic [ref=e161]:
+        - generic [ref=e163]: spool dry-run sink
+        - generic [ref=e164]: execute() raises by construction
+        - generic [ref=e165]: "dry-run.jsonl: exactly 1 record"
+        - 'generic "Dry-run by construction: record \"dry-run — execution Phase-4-gated\"; execute() never reached by construction; dry-run.jsonl carries exactly 1 record." [ref=e166]'
+        - generic [ref=e167]: dry-run · Phase-4-gated
+      - generic [ref=e168]: DAEMON SIDE — unit CM4 @ 192.168.1.162
+      - generic [ref=e169]:
+        - generic [ref=e171]: GET /api/motors/stewart_current
+        - generic [ref=e172]: raw-reads IDs 11-16 (stewart_1..stewart_6)
+        - generic [ref=e173]: backend.py +18 · motors.py +18
+        - 'generic "In PR #6 — telemetry endpoint patch (local, installed reachy_mini 1.16.0 on the unit): RobotBackend.get_stewart_platform_current() raw-reads IDs 11-16 via ReachyMiniPyControlLoop.async_read_raw_bytes; backups *.bak-20261225." [ref=e174]'
+        - generic [ref=e175]: "PR #6 · endpoint"
+      - generic [ref=e176]:
+        - generic [ref=e178]: "fork: OriNachum/reachy_mini"
+        - generic [ref=e179]: branch stewart-current-telemetry
+        - generic [ref=e180]: from tag v1.16.0 · head 0e41ee6
+        - 'generic "In PR #6 — fork push (VERIFIED by main agent 2026-12-25, independent gh api + md5 + hunk compare): one commit on top of tag v1.16.0; 2 files +36/-0; fork-remote file md5s == unit-live md5s == patched-copy md5s; py_compile clean; no upstream PR opened; fork default branch remains develop." [ref=e181]'
+        - generic [ref=e182]: "PR #6 · fork"
+      - generic [ref=e184]: "changed in PR #6"
+      - generic [ref=e186]: "earlier in PR #6"
+      - generic [ref=e187]: "PR #6 commits: fb7ce76 SessionFlow producer-readiness wait (head) · 4d197b0 enable_motors · 1a2a801 host pin · 608dd17 S10 log · dee6264 S10 fork entry."
+      - generic [ref=e188]: "\"earlier\" = the step was built earlier in PR #6 or is upstream SDK behavior; teal = changed in this PR. Head fb7ce76 (branch phase/1-exec)."
+      - generic [ref=e189]: The page does not claim per-file byte identity — the diff vs base is 25 files, +4217/-2.
+  - generic [ref=e190]:
+    - heading [level=2] [ref=e191]:
+      - text: Measured charts
+      - 'button "Four hand-drawn inline SVG charts, one scale each, one color pair page-wide: teal (--fp4) = measured values, muted = baseline/at-rest. Every bar length and dot position is computed from the data; ticks are reached values only. Sources: docs/phase1-integrate.md §10 and this session''s runs (waves 1-4, F9, suite)." [ref=e192]': i
+    - heading [level=3] [ref=e193]:
+      - text: (a) Gateway round-trip latency — wave 1
+      - 'button "Wave-1 safe baseline: gateway round-trips N=10, all 10x HTTP 200 structured_decision, 0 named drops, gear ''hand'' @ confidence 0.9974. Latency mean 0.2586 s / median 0.211 s / p95 0.677 s / min 0.204 s. Earlier T6-acc acceptance: full round-trip 1.468 s." [ref=e194]': i
+    - 'img "Latency bars on one seconds scale: min 0.204 seconds, median 0.211 seconds, mean 0.2586 seconds, p95 0.677 seconds." [ref=e196]':
+      - generic [ref=e197]: one scale, seconds · bar length ∝ measured value · N=10, all HTTP 200
+      - generic [ref=e198]: min
+      - generic "min latency 0.204 s (wave-1 gateway round-trips)" [ref=e199]
+      - generic [ref=e200]: 0.204 s
+      - generic [ref=e201]: median
+      - generic "median latency 0.211 s (wave-1 gateway round-trips)" [ref=e202]
+      - generic [ref=e203]: 0.211 s
+      - generic [ref=e204]: mean
+      - generic "mean latency 0.2586 s (wave-1 gateway round-trips)" [ref=e205]
+      - generic [ref=e206]: 0.2586 s
+      - generic [ref=e207]: p95
+      - generic "p95 latency 0.677 s (wave-1 gateway round-trips)" [ref=e208]
+      - generic [ref=e209]: 0.677 s
+      - generic [ref=e210]: gear "hand" @ confidence 0.9974 · 0 named drops · mesh-forwarded to orin Nemotron NVFP4 8B.
+      - generic [ref=e211]: "Earlier T6-acc acceptance: full round-trip 1.468 s (out-t6-acc/latency.json)."
+    - heading [level=3] [ref=e212]:
+      - text: (b) Test-count growth
+      - 'button "Suite growth across the program: 62 -> 74 -> 84 -> 102 -> 107. Full suite re-run after the SessionFlow producer-readiness wait (commit fb7ce76): 107 tests green. Every bar is a reached suite count on one scale." [ref=e213]': i
+    - 'img "Test count growth on one scale: 62, 74, 84, 102, 107." [ref=e215]':
+      - generic [ref=e216]: "0"
+      - generic "62 tests passing (earlier program stage)" [ref=e217]
+      - generic [ref=e218]: "62"
+      - generic [ref=e219]: B4b
+      - generic "74 tests passing" [ref=e220]
+      - generic [ref=e221]: "74"
+      - generic [ref=e222]: B5
+      - generic "84 tests passing" [ref=e223]
+      - generic [ref=e224]: "84"
+      - generic [ref=e225]: B6a
+      - generic "102 tests passing" [ref=e226]
+      - generic [ref=e227]: "102"
+      - generic [ref=e228]: B6b
+      - generic "107 tests passing — full suite green after the SessionFlow producer-readiness wait (head fb7ce76)" [ref=e229]
+      - generic [ref=e230]: "107"
+      - generic [ref=e231]: fb7ce76
+      - generic [ref=e232]: one scale, tests passing · every bar a reached suite count · growth 62 → 74 → 84 → 102 → 107
+    - heading [level=3] [ref=e233]:
+      - text: (c) F9 euler discrepancy — decomposition (closed)
+      - 'button "F9 classification, CLOSED: 8.51° = 4.61° physical steady-state tracking deviation + 3.90° roll/yaw convention artifact. The wave-3 worker''s hand-rolled Rz@Ry@Rx euler split swapped roll/yaw vs the daemon''s as_euler(''xyz'') (models.py:84). The daemon command path was verified exact: ik(M_out, body_yaw=-0.1795) leaves body_yaw UNMODULATED (Δ 0.00000 rad); fk(ik(M_out), no_iterations=20) reproduces the commanded target to 0.00° FK tolerance. The 4.61° MECHANISM is PARKED as a bounded follow-up." [ref=e234]': i
+    - 'img "Stacked bar on one degrees scale: 8.51 degrees total, split into 4.61 degrees physical tracking deviation and 3.90 degrees roll/yaw convention artifact." [ref=e236]':
+      - generic [ref=e237]: one scale, degrees · 8.51° = 4.61° + 3.90° · bar length ∝ measured value
+      - generic "4.61° physical steady-state tracking deviation (stewart compliance vs gravity-feedforward vs position-control steady-state error — mechanism PARKED)" [ref=e238]
+      - generic [ref=e239]: 4.61° physical
+      - generic "3.90° roll/yaw convention artifact — the wave-3 worker's hand-rolled Rz@Ry@Rx euler split swapped roll/yaw vs the daemon's as_euler('xyz') (models.py:84)" [ref=e240]
+      - generic [ref=e241]: 3.90° convention
+      - generic [ref=e242]: 8.51° total
+      - generic [ref=e243]: "0"
+      - generic [ref=e244]: "4.61"
+      - generic [ref=e245]: "8.51"
+      - generic [ref=e246]: "daemon command path verified exact: ik(M_out, body_yaw=-0.1795) leaves body_yaw UNMODULATED (Δ 0.00000 rad);"
+      - generic [ref=e247]: fk(ik(M_out), no_iterations=20) reproduces the commanded target to 0.00° FK tolerance. The 4.61° mechanism is parked.
+      - generic [ref=e248]: Settling it needs a commanded-vs-actual joint read during a held displacement (motion → operator go).
+    - heading [level=3] [ref=e249]:
+      - text: (d) Stewart currents — wave-3 displaced hold
+      - 'button "Wave-3 motion: head +10° in-place yaw converged within the first 0.26 s sampling interval to steady +0.110 rad (spread ±0.002 rad). Displaced-hold current signature (mA): stewart_1 +38.1, stewart_2 -0.5, stewart_3 +37.6, stewart_4 +26.6, stewart_5 -18.2, stewart_6 +33.0. Pinned rest: stewart_2 +11.2 / stewart_4 -12.3. Return-move transients 100/106 mA. XL330-M288 Present Current: signed short, unit 1 [mA]; sign = current direction." [ref=e250]': i
+    - 'img "Diverging bars in milliamps for the six stewart motors at displaced hold: stewart 1 plus 38.1, stewart 2 minus 0.5, stewart 3 plus 37.6, stewart 4 plus 26.6, stewart 5 minus 18.2, stewart 6 plus 33.0." [ref=e252]':
+      - generic [ref=e253]: displaced hold — head +10° yaw, steady +0.110 rad (spread ±0.002 rad)
+      - generic [ref=e254]: stewart_1 (ID 11)
+      - 'generic "stewart_1: +38.1 mA at displaced hold" [ref=e255]'
+      - generic [ref=e256]: "+38.1"
+      - generic [ref=e257]: stewart_2 (ID 12)
+      - 'generic "stewart_2: -0.5 mA at displaced hold (near zero)" [ref=e258]'
+      - generic [ref=e259]: "-0.5"
+      - generic [ref=e260]: stewart_3 (ID 13)
+      - 'generic "stewart_3: +37.6 mA at displaced hold" [ref=e261]'
+      - generic [ref=e262]: "+37.6"
+      - generic [ref=e263]: stewart_4 (ID 14)
+      - 'generic "stewart_4: +26.6 mA at displaced hold" [ref=e264]'
+      - generic [ref=e265]: "+26.6"
+      - generic [ref=e266]: stewart_5 (ID 15)
+      - 'generic "stewart_5: -18.2 mA at displaced hold; sign = current direction" [ref=e267]'
+      - generic [ref=e268]: "-18.2"
+      - generic [ref=e269]: stewart_6 (ID 16)
+      - 'generic "stewart_6: +33.0 mA at displaced hold" [ref=e270]'
+      - generic [ref=e271]: "+33.0"
+      - generic [ref=e272]: "-18.2"
+      - generic [ref=e273]: "0"
+      - generic [ref=e274]: "38.1"
+      - generic [ref=e275]: "unit: mA · every tick a reached value · sign = current direction (bar side) · pinned rest stewart_2 +11.2 / stewart_4 -12.3 · return-move transients 100/106 mA."
+  - generic [ref=e276]:
+    - heading [level=2] [ref=e277]:
+      - text: Timeline — program steps
+      - button "Order of the program's steps as recorded in docs/phase1-integrate.md §10 and this session's runs. The facts file records no per-step timestamps — times are unmeasured and are not shown. Later items are the performance waves (1-4), the F9 classification, T7 audibility, and the SessionFlow producer-readiness wait (head fb7ce76)." [ref=e278]: i
+    - list [ref=e279]:
+      - listitem [ref=e280]:
+        - text: "Version alignment — daemon venv upgraded, exactly three packages: reachy-mini 1.9.0 → 1.16.0, pollen_bmi088_imu_library 1.0.0rc1 → 1.1.0, starlette 0.52.1 → 1.11.2. Rollback baseline pinned and confirmed installable."
+        - generic [ref=e281]: "health after upgrade: v1.16.0, running, ready=True, loop ~47-49.7 Hz, nb_error 0, IMU errors 0, :8000 + :8443 listening"
+      - listitem [ref=e282]:
+        - text: T6-retest — original KeyError 'Producer reachymini not found.' ABSENT (instrumented grep count 0); construction reached the producer lookup only after the fix.
+        - generic [ref=e283]: "host pin (1a2a801): trusted-host guard rejects bare \"reachy-mini\" with HTTP 400 {\"detail\":\"Untrusted Host header\"}; only reachy-mini.local or IP literals trusted"
+      - listitem [ref=e284]:
+        - text: Plugin build — gst-plugin-webrtc built from gst-plugins-rs (net/webrtc), installed user-local as ~/.local/lib/gstreamer-1.0/libgstrswebrtc.so; needs GST_PLUGIN_PATH_1_0; the webrtc-streamer snap is unrelated.
+        - generic [ref=e285]: "probe: \"GstWebRTCClient initialized (bidirectional audio support)\""
+      - listitem [ref=e286]:
+        - text: "First motion + fix — launch via webrtc full-media path; scaffold demo loop ran; set_target did NOT move the robot. Root cause: the SDK requires enable_motors() BEFORE set_target (reachy_mini.py:631); without it motor_control_mode stays \"disabled\". Fix: enable_motors() before the control loop in main.py."
+        - generic [ref=e287]: "commit 4d197b0 · retest: motor_control_mode flipped disabled → enabled; off-neutral pose observed by operator; daemon healthy throughout"
+      - listitem [ref=e288]:
+        - text: "Telemetry patch + torque verification — RobotBackend.get_stewart_platform_current() raw-reads IDs 11-16 (stewart_1..stewart_6); new GET /api/motors/stewart_current → {\"currents\":[six ints]}. Bounded, operator-approved torque reads, then restore."
+        - generic [ref=e289]: "files: daemon/backend/robot/backend.py + daemon/app/routers/motors.py · backups *.bak-20261225 · after torque off: [0,0,0,0,0,0], gate HEALTHY"
+      - listitem [ref=e290]:
+        - text: Fork push — bare edits to the installed package are overwritten by a daemon update, so the patch was forked as OriNachum/reachy_mini, branch stewart-current-telemetry from tag v1.16.0.
+        - generic [ref=e291]: head 0e41ee6 · one commit on top of v1.16.0 · 2 files +36/-0 · md5s match unit-live
+      - listitem [ref=e292]:
+        - text: "Performance wave 1 — safe baseline — control loop 60x1 Hz: period 20.0005 ms mean (stdev 0.011), frequency mean 49.656 Hz (stdev 0.047, min 49.501, max 49.762), nb_error 0. Gateway round-trips N=10 — all 10x HTTP 200 structured_decision, 0 named drops, gear \"hand\" @ confidence 0.9974, latency mean 0.2586 s / median 0.211 s / p95 0.677 s / min 0.204 s. Telemetry overhead — 50 GETs: mean 23.71 ms, median 23.26, p95 29.59; currents [0,0,0,0,0,0] in all 50."
+        - generic [ref=e293]: no degradation; structured_decision path stable
+      - listitem [ref=e294]:
+        - text: Performance wave 2 — media session (the race) — a FRESH acquire answers :8443 in ~0.004 s after acquire, but construction FAILED in 0.308 s with KeyError 'Producer reachymini not found.' — the daemon's "reachymini" media producer registers slightly later. Control-loop spread before/during/after <0.4%, no degradation.
+        - generic [ref=e295]: this is the race the SessionFlow readiness wait (fb7ce76) closes
+      - listitem [ref=e296]:
+        - text: "Performance wave 3 — motion — head +10° in-place yaw converged within the first 0.26 s sampling interval to steady +0.110 rad (spread ±0.002 rad). Current signature (mA): rest 0 → holding at pinned rest stewart_2 +11.2 / stewart_4 -12.3 → displaced-hold [38.1, -0.5, 37.6, 26.6, -18.2, 33.0] → return-move transients 100/106 mA."
+        - generic [ref=e297]: F9 euler discrepancy surfaced here and classified (next item)
+      - listitem [ref=e298]:
+        - text: "F9 classification — CLOSED — the 8.51° euler discrepancy = 4.61° physical steady-state tracking deviation + 3.90° roll/yaw convention artifact. The wave-3 worker's hand-rolled Rz@Ry@Rx euler split swapped roll/yaw vs the daemon's as_euler(\"xyz\") (models.py:84). The daemon command path was verified exact: ik(M_out, body_yaw=-0.1795) leaves body_yaw UNMODULATED (Δ 0.00000 rad); fk(ik(M_out), no_iterations=20) reproduces the commanded target to 0.00° FK tolerance. The 4.61° MECHANISM is PARKED as a bounded follow-up."
+        - generic [ref=e299]: settling the mechanism needs a commanded-vs-actual joint read during a held displacement (motion → operator go)
+      - listitem [ref=e300]:
+        - text: Performance wave 4 — voice-out — synthesize_tone(440, 0.5) → 24044-byte WAV; upload HTTP 200 in 68.3 ms; play_sound HTTP 200 in 59.7 ms; DELETE HTTP 200 in 18.5 ms; ZERO acquire POSTs.
+        - generic [ref=e301]: "T7 audibility closed: the operator (intentional listener) heard the 440 Hz re-play — \"I heard 3 beeps. A bit weak.\" — audible but faint, consistent with the intentional 0.2-amplitude setting (voice_out.py:70)"
+      - listitem [ref=e302]:
+        - text: SessionFlow producer-readiness wait — head fb7ce76 — SessionFlow.wait_for_producer() polls the SDK's OWN get_producer_list(host, 8443) until a producer named "reachymini" appears — bounded (timeout 10.0 s, poll interval 0.25 s), anchored on the daemon's wlan_ip:8443 (reachy_mini.py:397, media_manager.py:173). Wired into launch() (before app_factory) and main.py (after prepare(), before wrapped_run). An injectable producer_ready probe keeps the test suite network-free. media_available (/api/media/status) is deliberately NOT used — it reports pipeline-up, which can be true BEFORE the producer registers.
+        - generic [ref=e303]: closes the wave-2 KeyError race · logic proven by the 107-test suite · live fresh-acquire → construct reproduction not run (state-changing)
+    - paragraph [ref=e304]: Order as recorded in docs/phase1-integrate.md §10 and this session's runs; the facts file records no per-step timestamps — times unmeasured, not shown.
+  - generic [ref=e305]:
+    - heading [level=2] [ref=e306]:
+      - text: What stays open
+      - button "Known gaps carried from the program record, reproduced bounded and never papered over. Resolved-since items are listed separately so they are not re-litigated. These are known gaps, not surprises." [ref=e307]: i
+    - list [ref=e308]:
+      - 'listitem "F9: the 4.61° physical steady-state tracking deviation mechanism (stewart compliance vs gravity-feedforward vs position-control steady-state error) is PARKED. Settling it needs a new daemon GET surface (commanded-vs-actual joint state) plus a held-displacement read." [ref=e309]': 4.61° mechanism PARKED — needs a new daemon GET surface (commanded-vs-actual joint state) + a held-displacement read (motion → operator go).
+      - listitem "SessionFlow readiness-wait logic is proven by the 107-test suite, but the live fresh-acquire -> construct cycle was NOT run because it is state-changing." [ref=e310]: SessionFlow readiness-wait live reproduction NOT run — logic proven by 107 tests; a live fresh-acquire → construct cycle is state-changing.
+      - 'listitem "Pre-existing black formatting drift on the phase branch: 10 files under black 26.12.0, 9 of them untouched by the SessionFlow change. It matters when the stack targets main; it is a separate hygiene item, not fixed in this PR." [ref=e311]': Black formatting drift (pre-existing) — 10 files under black 26.12.0 on the phase branch; 9 untouched by the SessionFlow change. Matters when the stack targets main; separate hygiene item, not fixed in this PR.
+      - listitem [ref=e312]: Plugin permanence open — user-local + GST_PLUGIN_PATH_1_0 vs system-wide install; whether to strip the large .so.
+      - listitem [ref=e313]: "Merges of #3/#4 awaiting the operator's word."
+      - listitem [ref=e314]: Unit CLI version — the unit's installed CLI is 0.48.0; upgrading it is a separate operator action.
+      - listitem [ref=e315]: Decider placement — decider on Thor deferred until Thor upgrades to 7.2 and qwen moves to spark.
+    - paragraph [ref=e316]: "Resolved since the stale page: T7 audibility confirmed; F9 classified (8.51° = 4.61° + 3.90°); mic routing settled (Reachy's array); CLI pin fixed (PR agentculture/reachy-mini-cli#188)."
+  - generic [ref=e317]:
+    - heading [level=2] [ref=e318]:
+      - text: Files — area-level summary
+      - 'button "Area-level summary of the PR #6 diff (25 files changed, +4217/-2) — not a diff dump. The record enumerates the areas below; the full file list lives in the PR diff. Head fb7ce76." [ref=e319]': i
+    - table [ref=e321]:
+      - rowgroup [ref=e322]:
+        - row [ref=e323]:
+          - columnheader "Area" [ref=e324]
+          - columnheader "Change" [ref=e325]
+          - columnheader "Effect" [ref=e326]
+        - row [ref=e327]:
+          - cell "SessionFlow producer-readiness wait — reachy_mini_app/phase1/session.py, wired in main.py." [ref=e328]: phase1/session.py
+          - cell "SessionFlow.wait_for_producer() polls the SDK's OWN get_producer_list(host, 8443) until a producer named 'reachymini' appears — bounded (timeout 10.0 s, poll interval 0.25 s), anchored on wlan_ip:8443. Wired into launch() (before app_factory) and main.py (after prepare(), before wrapped_run). Injectable producer_ready probe keeps tests network-free." [ref=e329]: wait_for_producer() readiness wait
+          - cell "producer-readiness wait closes the wave-2 KeyError race" [ref=e330]
+        - row [ref=e331]:
+          - 'cell "Record: ''enable_motors() before the control loop in main.py'' — commit 4d197b0. Also the SessionFlow wiring point (after prepare(), before wrapped_run)." [ref=e332]': Runtime entry (main.py)
+          - cell "enable_motors() added before the control loop (commit 4d197b0); SessionFlow readiness wait wired after prepare(), before wrapped_run." [ref=e333]: enable_motors() before the control loop; SessionFlow wired in
+          - cell "motor_control_mode disabled → enabled; readiness wait gates construct" [ref=e334]
+        - row [ref=e335]:
+          - 'cell "Spool sink: dry-run record ''dry-run — execution Phase-4-gated''; execute() never reached by construction; dry-run.jsonl carries exactly 1 record." [ref=e336]': Spool bridge + sink
+          - 'cell "Dry-run sink wired: record ''dry-run — execution Phase-4-gated''; execute() never reached by construction." [ref=e337]': dry-run sink; execute() raises by construction; dry-run.jsonl exactly 1 record
+          - cell "decisions logged, never executed — execution stays Phase-4-gated" [ref=e338]
+        - row [ref=e339]:
+          - 'cell "Gateway: POST /v1/systemone via http://thor:8000 mesh-forwards to orin -> Nemotron NVFP4 8B; bearer key in-process only, never printed." [ref=e340]': Decider wiring
+          - 'cell "POST /v1/systemone mesh-forwarded thor:8000 -> orin -> Nemotron NVFP4 8B. Wave-1: N=10 all HTTP 200 structured_decision, gear ''hand'' @ confidence 0.9974." [ref=e341]': gateway → mesh → orin Nemotron NVFP4 8B
+          - 'cell "wave-1: N=10 all 200 structured_decision; gear → \"hand\" @ 0.9974; 0 named drops" [ref=e342]'
+        - row [ref=e343]:
+          - 'cell "Patch file 1: daemon/backend/robot/backend.py — get_stewart_platform_current() raw-reads IDs 11-16 via ReachyMiniPyControlLoop.async_read_raw_bytes. Fork diff: backend.py +18." [ref=e344]': Daemon backend (backend.py, +18)
+          - cell "RobotBackend.get_stewart_platform_current() raw-reads IDs 11-16 (stewart_1..stewart_6)." [ref=e345]: get_stewart_platform_current() raw-reads IDs 11-16
+          - cell "per-motor stewart current readable from the unit" [ref=e346]
+        - row [ref=e347]:
+          - 'cell "Patch file 2: daemon/app/routers/motors.py — new GET /api/motors/stewart_current -> {\"currents\":[six ints]}. Fork diff: motors.py +18." [ref=e348]': Daemon router (motors.py, +18)
+          - 'cell "New endpoint GET /api/motors/stewart_current returning {\"currents\":[six ints]}." [ref=e349]': "GET /api/motors/stewart_current → {\"currents\":[six ints]}"
+          - cell "telemetry endpoint live on the unit (backups *.bak-20261225)" [ref=e350]
+        - row [ref=e351]:
+          - 'cell "Commits 608dd17 (S10 log append) and dee6264 (S10 fork entry); head is now fb7ce76 (SessionFlow). Evidence: docs/phase1-integrate.md §10." [ref=e352]': Docs (S10)
+          - cell "608dd17 S10 log append; dee6264 S10 fork entry; head fb7ce76 (SessionFlow producer-readiness wait)." [ref=e353]: S10 log + fork entry; head fb7ce76
+          - cell "docs/phase1-integrate.md §10 records the program + the fork" [ref=e354]
+        - row [ref=e355]:
+          - 'cell "Suite growth across the program: 62 -> 74 -> 84 -> 102 -> 107." [ref=e356]': Tests
+          - cell "Suite growth 62 -> 74 -> 84 -> 102 -> 107." [ref=e357]: suite 62 → 107
+          - 'cell "suite green: 107 tests" [ref=e358]'
+        - row [ref=e359]:
+          - 'cell "Fork: OriNachum/reachy_mini, branch stewart-current-telemetry from tag v1.16.0; one commit on top of the tag; 2 files +36/-0." [ref=e360]': Fork (OriNachum/reachy_mini)
+          - cell "branch stewart-current-telemetry from tag v1.16.0; one commit on top; 2 files +36/-0." [ref=e361]: branch stewart-current-telemetry; 2 files +36/-0
+          - cell "patch survives a daemon update; re-application path recorded" [ref=e362]
+    - paragraph [ref=e363]: "Diff vs base totals: 25 files changed, +4217 / -2. The record enumerates the areas above, not the full file list — that lives in the PR diff."
+  - generic [ref=e364]:
+    - heading [level=2] [ref=e365]:
+      - text: Rollback
+      - 'button "Rollback paths recorded in the program facts: the unit venv baseline file, the daemon patch backups, and the fork branch for re-application after any daemon update. Facts unchanged from the prior artifact." [ref=e366]': i
+    - generic [ref=e367]:
+      - 'generic "Rollback baseline: /home/pollen/daemon-venv-baseline-20261225-110038.txt; pins confirmed installable." [ref=e368]':
+        - text: Unit venv baseline
+        - code [ref=e369]: /home/pollen/daemon-venv-baseline-20261225-110038.txt
+        - text: "pins confirmed installable: reachy-mini 1.9.0 · pollen_bmi088_imu_library 1.0.0rc1 · starlette 0.52.1"
+      - 'generic "Telemetry patch files: daemon/backend/robot/backend.py + daemon/app/routers/motors.py; backups *.bak-20261225. Restore to remove the endpoint." [ref=e370]':
+        - text: Daemon patch backups
+        - code [ref=e371]: "*.bak-20261225"
+        - text: for backend.py + motors.py — restore to remove the telemetry endpoint
+      - generic "A daemon update overwrites the local patch — re-apply from OriNachum/reachy_mini branch stewart-current-telemetry (head 0e41ee6, one commit on top of tag v1.16.0, 2 files +36/-0). Upstream PR not started; fork default branch remains develop; repo pytest SKIPPED (uv sync cannot build pycairo on host — recorded, not papered)." [ref=e372]:
+        - text: Fork branch for re-application
+        - code [ref=e373]: OriNachum/reachy_mini
+        - text: "@"
+        - code [ref=e374]: stewart-current-telemetry
+        - text: — a daemon update overwrites the local patch; re-apply from here
+  - contentinfo [ref=e375]:
+    - text: "PR:"
+    - link "github.com/OriNachum/reachy-mini-app/pull/6" [ref=e376] [cursor=pointer]:
+      - /url: https://github.com/OriNachum/reachy-mini-app/pull/6
+    - text: (OPEN) · head
+    - code [ref=e377]: fb7ce76
+    - text: "(branch phase/1-exec) · base phase/1-integrate · 25 files, +4217/-2 Evidence:"
+    - code [ref=e378]: /tmp/opencode/phase1-exec/daemon-fork-report.md
+    - text: ·
+    - code [ref=e379]: out-t6-acc/latency.json
+    - text: ·
+    - code [ref=e380]: docs/phase1-integrate.md
+    - text: "§10 · facts:"
+    - code [ref=e381]: pr6-facts.md
+    - text: (recorded 2026-12-25) + this session's runs
