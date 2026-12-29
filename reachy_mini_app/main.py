@@ -132,6 +132,7 @@ def _start_vision_worker(phase1_cfg, features, reachy_mini) -> VisionWorker | No
     client = VisionClient(
         backend_url=phase1_cfg.vision_url,
         api_key_getter=lambda: phase1_cfg.realtime_api_key,
+        timeout=phase1_cfg.vision_timeout,
     )
     worker = VisionWorker(frame_source=frame_source, client=client)
     worker.start()

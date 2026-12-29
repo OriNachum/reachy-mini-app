@@ -4,10 +4,16 @@ Stdlib unittest only (pytest is absent from the venv). Covers the
 presence-not-truthiness rule for secrets and the config-driven mic
 source validation.
 """
+
 import unittest
 
-from reachy_mini_app.phase1.config import Phase1Config, resolve
+from reachy_mini_app.phase1.config import (
+    DEFAULT_VISION_TIMEOUT_S,
+    Phase1Config,
+    resolve,
+)
 from reachy_mini_app.phase1.speech.mic_source import MIC_MODES, resolve_mic_source
+from reachy_mini_app.phase1.vision.client import DEFAULT_TIMEOUT as CLIENT_VISION_TIMEOUT
 
 
 class ConfigResolutionTests(unittest.TestCase):
@@ -61,6 +67,42 @@ class ConfigResolutionTests(unittest.TestCase):
     def test_default_mic_source_applies_only_when_unset(self):
         cfg = resolve(env={"PHASE1_MIC_SOURCE": "local"})
         self.assertEqual(cfg.mic_source, "local")
+
+
+class VisionTimeoutConfigTests(unittest.TestCase):
+    """PHASE1_VISION_TIMEOUT_S resolution (the knob that fixed the
+    every-sample-timeout defect: the 10 s default was below the measured
+    ~10.5 s Nemotron-VL inference latency)."""
+
+    def test_unset_yields_default(self):
+        cfg = resolve(env={})
+        self.assertEqual(cfg.vision_timeout, DEFAULT_VISION_TIMEOUT_S)
+        self.assertEqual(cfg.vision_timeout, 30.0)
+
+    def test_set_is_parsed_as_float(self):
+        cfg = resolve(env={"PHASE1_VISION_TIMEOUT_S": "45"})
+        self.assertEqual(cfg.vision_timeout, 45.0)
+
+    def test_fractional_set_is_parsed(self):
+        cfg = resolve(env={"PHASE1_VISION_TIMEOUT_S": "12.5"})
+        self.assertEqual(cfg.vision_timeout, 12.5)
+
+    def test_invalid_falls_back_to_default(self):
+        cfg = resolve(env={"PHASE1_VISION_TIMEOUT_S": "not-a-number"})
+        self.assertEqual(cfg.vision_timeout, DEFAULT_VISION_TIMEOUT_S)
+
+    def test_non_positive_falls_back_to_default(self):
+        # A zero/negative timeout would make urlopen misbehave; the resolver
+        # must treat it as mis-set, not crash the lane.
+        for bad in ("0", "-5", "0.0"):
+            cfg = resolve(env={"PHASE1_VISION_TIMEOUT_S": bad})
+            self.assertEqual(cfg.vision_timeout, DEFAULT_VISION_TIMEOUT_S, msg=bad)
+
+    def test_client_fallback_matches_config_default(self):
+        # Drift guard: the client's direct-construction fallback and the
+        # config default must agree, or a mis-set env could silently
+        # reintroduce the too-tight timeout.
+        self.assertEqual(CLIENT_VISION_TIMEOUT, DEFAULT_VISION_TIMEOUT_S)
 
 
 class MicSourceResolverTests(unittest.TestCase):
