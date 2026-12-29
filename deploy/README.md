@@ -54,6 +54,52 @@ sudo systemctl enable reachy-boot-torque.service
 
 Rationale + the droop/hand-back contract: [`docs/migration-permanent-controller.md`](../docs/migration-permanent-controller.md).
 
+## App supervision (migration D-M3 — NOT part of the handoff)
+
+| File | Role |
+|---|---|
+| `reachy-app.service` | Thor **user** service (runs as `thor`, linger enabled): runs the app via the venv python with `Restart=on-failure` + boot autostart. Loads the operator env file via `EnvironmentFile=` and sets `GST_PLUGIN_PATH`. |
+
+**Why it exists (D-M3).** The app is becoming the *permanent controller*
+(replacing the CM4 CLI engine). D-M3 makes it a supervised service — restart
+on crash, autostart at boot. This **revisits D4** (operator-started →
+autostart); the operator confirmed D-M3 on 2026-12-29.
+
+**Safety + sequencing (read this before enabling).** The unit is *prepared*
+here; **enablement is a gated switchover coordinated with engine retirement
+(Phase 2).** The app and the engine are **mutually exclusive** (media is
+single-consumer; the handoff stops the engine to run the app), so enabling app
+autostart while the engine is live would mean two controllers. The switchover
+(operator go) stops + disables `reachy-runtime.service` (CM4) **and** enables +
+starts `reachy-app.service` (Thor) *together*. The CM4 boot torque enabler
+(D-M1) holds the head at boot regardless, so a late app start is never a droop
+risk.
+
+**Install (GATED — robot-state change; operator go required).** Not installed
+by this PR. On Thor, as `thor`:
+
+```bash
+install -m 0644 deploy/reachy-app.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+# enable+start ONLY as part of the Phase 2 switchover (see above) — never while
+# the CM4 engine is still the controller:
+#   systemctl --user enable --now reachy-app.service
+```
+
+**Config notes.**
+- `REACHY_APP_HOST`, keys, and feature toggles come from
+  `~/.config/reachy-app/reachy-app.env` (config-only — the unit hardcodes no
+  IP/URL; a test enforces this).
+- For the permanent-controller role the operator sets the posture in the env
+  file (e.g. `PHASE1_FEATURE_TORQUE_HOLD=on` so the app holds torque;
+  `PHASE1_FEATURE_DEMO_MOTION` stays `off`). The enabler is the boot backstop
+  either way.
+- A user unit cannot order after `tailscaled`; the app reaches the daemon over
+  tailscale and self-heals via `Restart=` until the link is up.
+
+**Optional CM4 watchdog** — deferred (not in this PR). Daemon-side torque
+persistence + the D-M1 enabler already cover the droop case.
+
 ## Safety invariants (the droop lesson)
 
 - The lease is written **before** the engine is ever stopped.
