@@ -1,0 +1,33 @@
+[Unit]
+Description=Reachy Mini app — permanent controller (supervised, migration D-M3)
+Documentation=file:/home/ori/git/reachy-mini-app/docs/migration-permanent-controller.md
+# User service: runs as `thor` (linger is enabled on Thor, so it starts at
+# boot). A user unit cannot order after system targets (tailscaled /
+# network-online), so the app reaches the robot daemon over tailscale and
+# self-heals via Restart= until the link is up. The CM4 boot torque enabler
+# (deploy/cm4_boot_torque.sh) holds the head regardless, so a late app start
+# is never a droop risk.
+
+[Service]
+Type=simple
+# App config: REACHY_APP_HOST, vision backend, mic source, realtime key,
+# feature toggles. A systemd-compatible env file (plain KEY=value; the key
+# VALUES are secrets and never leave this machine — see deploy/README.md).
+EnvironmentFile=%h/.config/reachy-app/reachy-app.env
+# Media-stack prerequisite — NOT in the env file: the GStreamer plugin path the
+# media-override chain requires (operator-configured on Thor).
+Environment=GST_PLUGIN_PATH=/usr/local/lib/gstreamer-1.0
+WorkingDirectory=%h/reachy-mini-app
+# Direct venv python (what `uv run` resolves to) — systemd supervises the app
+# process itself, so Restart=on-failure acts on the real process, not a wrapper.
+ExecStart=%h/reachy-mini-app/.venv/bin/python -m reachy_mini_app.main
+# Crash -> restart (operator D-M3 spec). RestartSec bounds the retry rate so a
+# not-yet-ready daemon/tailscale link cannot cause a restart storm.
+Restart=on-failure
+RestartSec=5
+# Graceful stop: the app's finally path does the SDK turn-off (media close +
+# disconnect) — never hard-kill. The app answers SIGTERM (verified rc=-15).
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target
