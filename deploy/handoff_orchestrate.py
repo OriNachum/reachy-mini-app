@@ -33,6 +33,7 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -415,6 +416,9 @@ def _restore_engine(runner, state: _State) -> None:
 
 def _restore(args, runner, state: _State) -> None:
     """Guaranteed restore path — every exit goes through here."""
+    # Once restore begins, ignore further SIGTERM so a second signal cannot
+    # interrupt it mid-flight (the droop lesson: restore MUST complete).
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
     if state.hb is not None:
         state.hb.halt()
     if args.target == "physical":
@@ -495,8 +499,26 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
+def _sigterm_handler(signum, frame):
+    """Map SIGTERM onto the SIGINT restore path.
+
+    A non-interactive shell without job control sets SIG_IGN on SIGINT for
+    background (&) jobs (POSIX), so an operator or monitor reaching this
+    orchestrator — background-launched — uses SIGTERM. Raising KeyboardInterrupt
+    reuses orchestrate()'s existing ``except KeyboardInterrupt`` -> finally
+    ``_restore`` path, so ``kill -TERM <orchestrator>`` restores the engine
+    exactly like an interrupt would (§10 entry 64 follow-up).
+    """
+    raise KeyboardInterrupt
+
+
+def _install_signal_handlers() -> None:
+    signal.signal(signal.SIGTERM, _sigterm_handler)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    _install_signal_handlers()
     if args.dry_run:
         runner = DryRunRunner()
     else:

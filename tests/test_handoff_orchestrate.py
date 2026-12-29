@@ -8,6 +8,7 @@ injected runner (DryRunRunner / a failing fake), so nothing executes.
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -39,6 +40,36 @@ class _FailingRunner:
 
     def local(self, command, env=None, timeout=60.0):
         return subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="boom")
+
+
+def test_sigterm_maps_to_restore_path():
+    # §10 entry 64 follow-up: a background-launched orchestrator cannot be
+    # SIGINTed (POSIX sets SIG_IGN for background jobs in a no-job-control
+    # shell), so SIGTERM must reuse the interrupt -> guaranteed-restore path.
+    old = signal.getsignal(signal.SIGTERM)
+    try:
+        ho._install_signal_handlers()
+        assert signal.getsignal(signal.SIGTERM) is ho._sigterm_handler
+        raised = False
+        try:
+            ho._sigterm_handler(signal.SIGTERM, None)
+        except KeyboardInterrupt:
+            raised = True
+        assert raised, "SIGTERM handler must raise KeyboardInterrupt (the restore trigger)"
+    finally:
+        signal.signal(signal.SIGTERM, old)
+
+
+def test_restore_ignores_sigterm_midflight():
+    # The guaranteed restore path must not be interruptible by a second SIGTERM
+    # (the droop lesson: restore completes). Default _State => _restore is a
+    # remote no-op; we only assert the SIGTERM disposition it installs.
+    old = signal.getsignal(signal.SIGTERM)
+    try:
+        ho._restore(_args("physical"), ho.DryRunRunner(), ho._State())
+        assert signal.getsignal(signal.SIGTERM) == signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGTERM, old)
 
 
 def test_guard_script_restores_engine_and_watches_lease():
