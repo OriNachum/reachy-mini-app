@@ -240,6 +240,65 @@ class TestAdapterResolution(unittest.TestCase):
             self.assertEqual(active["notes"], [])
 
 
+class TestDeciderDomain(unittest.TestCase):
+    """The §10 R-LORA seam: the loader returns an explicit decider_domain.
+
+    A hat may name a decider domain via the optional ``decider`` key; when
+    absent the domain defaults to ``general``. A present-but-invalid value is
+    a named error, never silent. The domain is threaded into GatewayProposer
+    by proposer_for_hat (covered in test_phase1_spool.py).
+    """
+
+    def test_default_domain_is_general_when_hat_has_no_decider(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_hat(tmp, "plain")
+            loader = HatConfigLoader(make_cfg(tmp))
+            active = loader.load("plain")
+            self.assertEqual(active["decider_domain"], "general")
+
+    def test_examples_load_with_default_general_domain(self):
+        loader = HatConfigLoader(make_cfg(str(EXAMPLES_DIR)))
+        for tag in EXAMPLE_TAGS:
+            with self.subTest(tag=tag):
+                active = loader.load(tag)
+                self.assertEqual(active["decider_domain"], "general")
+
+    def test_explicit_decider_field_is_returned(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_hat(tmp, "specialist", decider="reachy-v1")
+            loader = HatConfigLoader(make_cfg(tmp))
+            active = loader.load("specialist")
+            self.assertEqual(active["decider_domain"], "reachy-v1")
+
+    def test_decider_is_allowed_optional_key(self):
+        # A hat carrying a decider field must NOT raise the unknown-key error.
+        with tempfile.TemporaryDirectory() as tmp:
+            write_hat(tmp, "withdec", decider="general")
+            loader = HatConfigLoader(make_cfg(tmp))
+            active = loader.load("withdec")  # must not raise
+            self.assertEqual(active["decider_domain"], "general")
+
+    def test_non_string_decider_is_named_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_hat(tmp, "bad", decider=123)
+            loader = HatConfigLoader(make_cfg(tmp))
+            with self.assertRaises(HatConfigError) as ctx:
+                loader.load("bad")
+            message = str(ctx.exception)
+            self.assertTrue(message.startswith("hat_definition_invalid:"), message)
+            self.assertIn("decider", message)
+
+    def test_blank_string_decider_is_named_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_hat(tmp, "bad", decider="   ")
+            loader = HatConfigLoader(make_cfg(tmp))
+            with self.assertRaises(HatConfigError) as ctx:
+                loader.load("bad")
+            message = str(ctx.exception)
+            self.assertTrue(message.startswith("hat_definition_invalid:"), message)
+            self.assertIn("decider", message)
+
+
 class TestNoGlobalState(unittest.TestCase):
     """Hat swap = load() again with the new tag; no global mutable state."""
 

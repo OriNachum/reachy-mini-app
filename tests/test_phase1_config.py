@@ -26,6 +26,7 @@ class ConfigResolutionTests(unittest.TestCase):
         self.assertEqual(cfg.mic_source, "none")
         self.assertIsNone(cfg.spool_dir)
         self.assertIsNone(cfg.hat_dir)
+        self.assertIsNone(cfg.hat_tag)
 
     def test_set_env_is_resolved_verbatim(self):
         env = {
@@ -35,6 +36,7 @@ class ConfigResolutionTests(unittest.TestCase):
             "PHASE1_MIC_SOURCE": "sdk",
             "PHASE1_SPOOL_DIR": "/mnt/spool",
             "PHASE1_HAT_DIR": "/etc/hats",
+            "PHASE1_HAT_TAG": "chef",
         }
         cfg = resolve(env=env)
         self.assertEqual(cfg.realtime_url, env["REACHY_REALTIME_URL"])
@@ -44,6 +46,7 @@ class ConfigResolutionTests(unittest.TestCase):
         self.assertEqual(cfg.mic_source, "sdk")
         self.assertEqual(cfg.spool_dir, "/mnt/spool")
         self.assertEqual(cfg.hat_dir, "/etc/hats")
+        self.assertEqual(cfg.hat_tag, "chef")
 
     def test_empty_string_key_is_present_not_unset(self):
         # Presence-not-truthiness: an empty value is SET (is_set True,
