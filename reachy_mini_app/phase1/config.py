@@ -7,6 +7,11 @@ Secrets (REACHY_REALTIME_API_KEY, D3) therefore expose two fields:
 ``realtime_api_key_is_set`` (name present?) and ``realtime_api_key``
 (value or None). Callers must branch on presence, never on truthiness,
 and must never log or print key values.
+
+Numeric configs (PHASE1_VISION_SAMPLE_HZ, PHASE1_VISION_TIMEOUT_S) are
+parsed with a try/except that falls back to the default on an unset,
+unparseable, or non-positive value — a mis-set number must never crash
+the runtime.
 """
 
 from __future__ import annotations
@@ -23,9 +28,15 @@ ENV_SPOOL_DIR = "PHASE1_SPOOL_DIR"
 ENV_HAT_DIR = "PHASE1_HAT_DIR"
 
 ENV_VISION_BACKEND = "PHASE1_VISION_BACKEND"
+ENV_VISION_TIMEOUT = "PHASE1_VISION_TIMEOUT_S"
 
 DEFAULT_MIC_SOURCE = "none"
 DEFAULT_VISION_SAMPLE_HZ = 0.2
+# Nemotron-VL vision inference measured ~10.5 s end-to-end for a 720p frame
+# (2026-12-29, Thor -> gateway -> mjolnir worker); the prior 10 s client
+# default timed out every sample by a ~0.5 s margin. ~3x headroom here;
+# operators may override with PHASE1_VISION_TIMEOUT_S.
+DEFAULT_VISION_TIMEOUT_S = 30.0
 
 
 @dataclass(frozen=True)
@@ -42,6 +53,11 @@ class Phase1Config:
     ``vision_api_key_is_set`` records env PRESENCE of
     REACHY_REALTIME_API_KEY — the bearer source is the realtime key, i.e.
     documented reuse of the same gateway, never a separate secret.
+
+    ``vision_timeout`` is the per-request vision-backend timeout in seconds
+    (PHASE1_VISION_TIMEOUT_S); unset or unparseable falls through to
+    DEFAULT_VISION_TIMEOUT_S. It must exceed the measured VLM inference
+    latency or every sample times out.
     """
 
     realtime_url: str | None
@@ -53,6 +69,7 @@ class Phase1Config:
     hat_dir: str | None
     vision_url: str | None = None
     vision_api_key_is_set: bool = False
+    vision_timeout: float = DEFAULT_VISION_TIMEOUT_S
 
 
 def resolve(env: Mapping[str, str] | None = None) -> Phase1Config:
@@ -73,6 +90,16 @@ def resolve(env: Mapping[str, str] | None = None) -> Phase1Config:
     vision_url = e.get(ENV_VISION_BACKEND)
     vision_api_key_is_set = key_present  # bearer source = same gateway key
 
+    raw_timeout = e.get(ENV_VISION_TIMEOUT)
+    try:
+        vision_timeout = float(raw_timeout) if raw_timeout is not None else DEFAULT_VISION_TIMEOUT_S
+    except (TypeError, ValueError):
+        vision_timeout = DEFAULT_VISION_TIMEOUT_S
+    if vision_timeout <= 0:
+        # A non-positive timeout would make urlopen misbehave; treat it as
+        # mis-set and fall back to the default rather than crash the lane.
+        vision_timeout = DEFAULT_VISION_TIMEOUT_S
+
     return Phase1Config(
         realtime_url=e.get(ENV_REALTIME_URL),
         realtime_api_key=key_value,
@@ -83,4 +110,5 @@ def resolve(env: Mapping[str, str] | None = None) -> Phase1Config:
         hat_dir=e.get(ENV_HAT_DIR),
         vision_url=vision_url,
         vision_api_key_is_set=vision_api_key_is_set,
+        vision_timeout=vision_timeout,
     )

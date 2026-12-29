@@ -34,7 +34,13 @@ LOG = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "nemotron-3.5-super-vl"
 DEFAULT_PROMPT = "What is in this image? Answer concisely."
-DEFAULT_TIMEOUT = 10.0
+# Nemotron-VL vision inference measured ~10.5 s end-to-end for a 720p frame
+# (2026-12-29, Thor -> gateway -> mjolnir worker); the prior 10 s default
+# timed out every sample by a ~0.5 s margin, so the lane never succeeded.
+# ~3x headroom here. Production resolves PHASE1_VISION_TIMEOUT_S in
+# phase1.config and main passes it in, so this default only governs direct
+# (test) construction; keep it consistent with config.DEFAULT_VISION_TIMEOUT_S.
+DEFAULT_TIMEOUT = 30.0
 CHAT_PATH = "/v1/chat/completions"
 
 
