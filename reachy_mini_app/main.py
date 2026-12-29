@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from reachy_mini import ReachyMini, ReachyMiniApp
 from reachy_mini.utils import create_head_pose
 
+from reachy_mini_app.media_override import install_media_override
 from reachy_mini_app.phase1.config import resolve as resolve_phase1_config
 from reachy_mini_app.phase1.features import (
     DEMO_ANTENNA_CAP_DEG,
@@ -261,6 +262,11 @@ class ReachyMiniApp(ReachyMiniApp):
 
 if __name__ == "__main__":
     app = ReachyMiniApp()
+    # Operator-approved (2026-12-29): app-level fix for the SDK's WebRTC
+    # video pad routing — probe-confirmed root cause (§10 entry 58 gate).
+    # Retains the vendor SDK; audio pads delegate to the untouched original
+    # handler. See reachy_mini_app/media_override.py.
+    install_media_override()
     try:
         # If REACHY_APP_HOST is set, pin the app to a remote daemon host;
         # otherwise leave the SDK default behavior untouched (on-robot use).

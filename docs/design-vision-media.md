@@ -71,17 +71,11 @@ match. Pad naming on the live client (`src_0`/`src_1` seen in the debug log) bel
 different element than the one the callback is wired to; the runtime probe settles which
 pads the callback actually sees.
 
-**Remaining suspect (high confidence, unconfirmed):** caps/negotiation. The SDK's video
-chain is `queue → videoconvert → videoscale → videorate → appsink(BGR)` with **no
-depayloader and no decoder**. The video pad can hand over encoded media
-(`application/x-rtp`, `video/x-h264` per the pad template caps). If webrtcsrc delivers
-encoded H264, `videoconvert` cannot negotiate it → no frames reach `appsink_video` →
-exactly the observed silence. The SDK's own comment (*"use gstreamer_no_video on
-Wireless"*) marks video-over-Wireless as the known-fragile path.
+**Confirmed mechanism (probe-landed 2026-12-29 — the confirmation gate is satisfied; two bounded runs, robot idle, no motion, media acquire/release identical to the app's own flow; logs `/tmp/probe-pads.log` and `/tmp/probe-pads2.log` on Thor):**
 
-**Confirmation gate:** a bounded runtime probe (enumerate the pads the callback sees, with
-caps, during a real session) must land before the override is written. The probe is
-read-only; no robot state changes.
+- **Probe run 1** (wrapper logged, SDK routing not exercised): unlinked `video_0` caps = `application/x-rtp, media=video, payload=97, H264, packetization-mode=1, constrained-baseline`; `audio_0` caps = `application/x-rtp, OPUS, pt=100`. **webrtcsrc hands the consumer encoded media.** webrtcsrc contains a lazy internal decode path (`rtph264depay0`, `h264parse0`, `decodebin3-1`, `nvv4l2decoder4`) that is *not* wired to the output pad.
+- **Probe run 2** (delegated to the untouched production routing): pad-added fires for `video_0`/`audio_0` (names match the SDK's `startswith` check — the video branch **is** entered); the SDK's chain **is** built (`queue1`, `videoconvert0`, `videoscale0`, `videorate0` all present in the pipeline); but `video_0` ends up **linked=True with caps=None** — the link happened at pad-added time, before caps existed, and negotiated nothing. `read()` → `None` ×2 — identical to production (`frame_source_unavailable`).
+- **Therefore two compounding defects:** (1) the SDK links at pad-added time before caps exist, so the negotiated link is empty; (2) even with caps present, the chain has no depayloader/decoder, so encoded `application/x-rtp` can never negotiate into `videoconvert`. The audio pad behaved differently (negotiated to raw S16LE 16 kHz/stereo once linked — webrtcsrc's internal OPUS decode activated); the audio-receive `not-negotiated` on `nicesrc0` remains entry 53's defect, queued for the V3 wave.
 
 ## 4. Fix design — app-level override (operator-confirmed)
 
@@ -100,8 +94,14 @@ override in `reachy-mini-app`** — the same pattern already shipped for
    chain that can actually negotiate the offered caps — decoded path
    (`... → depayloader → parser → decoder → videoconvert → ... → appsink(BGR)`) when the
    pad carries encoded media, passing through unchanged when it carries raw video.
-   The decoder choice (e.g. `avdec_h264` vs `openh264dec`) is settled by what is
-   installed on Thor at probe time — recorded, not assumed.
+   **Decoder choice (resolved, probe-time fact):** Thor carries `avdec_h264`,
+   `openh264dec`, `rtph264depay`, `h264parse` (gst-inspect, 2026-12-29). The override
+   prefers `avdec_h264` (system-memory output, negotiates directly into `videoconvert`),
+   falls back to `openh264dec`, and **deliberately excludes `nvv4l2decoder`** — its NVMM
+   output would need an `nvvidconv` hop, and 720p30 CPU decode is trivial on Thor.
+   Implementation: `reachy_mini_app/media_override.py` (caps-driven construction with a
+   bounded 15 s caps wait; audio pads delegate to the untouched SDK handler; every
+   failure path degrades by name), with mock-only tests in `tests/test_media_override.py`.
 3. **Contract preserved:** the override must leave `get_frame_jpeg()` semantics intact —
    `SdkFrameSource`, `VisionWorker`, and every downstream consumer are unchanged and
    already proven. The override only fixes link #3.
@@ -133,8 +133,8 @@ override in `reachy-mini-app`** — the same pattern already shipped for
 
 | Item | State |
 |---|---|
-| Runtime probe (which pads the callback sees, with caps) | **next step** — gates the override |
-| Decoder availability on Thor (`avdec_h264` / `openh264dec`) | probe-time fact, to be recorded |
+| Runtime probe (which pads the callback sees, with caps) | **landed 2026-12-29** — two bounded runs; mechanism confirmed (§3); logs on Thor |
+| Decoder availability on Thor (`avdec_h264` / `openh264dec`) | **resolved** — both present; `avdec_h264` preferred (§4) |
 | Audio-receive `not-negotiated` on `nicesrc0` (entry 53) | separate defect, V3 audio wave, operator go |
 | SDK-fork patch carrying the same fix | cleanup after the override is proven |
 | Visible robot behavior (actuation/motion wave) | not built; operator motion-go required |
