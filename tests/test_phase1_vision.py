@@ -33,6 +33,7 @@ from reachy_mini_app.phase1.vision import (
     VisionWorker,
 )
 from reachy_mini_app.phase1.vision.client import DEFAULT_MODEL, DEFAULT_PROMPT
+from reachy_mini_app.phase1.vision.worker import TEXT_MAX
 from reachy_mini_app.main import (
     _disabled_vision_block,
     _start_vision_worker,
@@ -256,6 +257,10 @@ class TestVisionWorker(unittest.TestCase):
         self.assertEqual(snap["observations_count"], 1)
         self.assertEqual(snap["observations"][0]["text"], "ok-text")
         self.assertEqual(snap["counts"]["ok"], 1)
+        # observability: the successful description is surfaced, and a success
+        # leaves no stale failure name.
+        self.assertEqual(snap["last_text"], "ok-text")
+        self.assertIsNone(snap["last_failure"])
         self.assertEqual(source.jpeg, JPEG)  # frame was consumed
 
     def test_tick_records_frame_source_unavailable_no_crash(self):
@@ -275,6 +280,42 @@ class TestVisionWorker(unittest.TestCase):
         self.assertEqual(snap["last_outcome"], "failure")
         self.assertEqual(snap["last_failure"], "VisionGatewayError")
         self.assertEqual(snap["counts"]["failure"], 1)
+
+    def test_last_failure_cleared_on_success(self):
+        # Regression guard for the stale-last_failure defect: a failure sets
+        # the name; a subsequent success clears it so the status surface stays
+        # self-consistent (last_outcome=ok => last_failure=None).
+        w, _, _ = self._make(source_jpeg=None)
+        w._tick()
+        self.assertEqual(w.snapshot()["last_failure"], "frame_source_unavailable")
+        w._frame_source.jpeg = JPEG  # supply a frame so the next tick succeeds
+        w._tick()
+        snap = w.snapshot()
+        self.assertEqual(snap["last_outcome"], "ok")
+        self.assertIsNone(snap["last_failure"])
+        self.assertEqual(snap["last_text"], "ok-text")
+
+    def test_last_text_persists_across_failure(self):
+        # last_text is the last *successful* description; it must survive a
+        # later failure (last_outcome disambiguates freshness for the reader).
+        w, _, _ = self._make()
+        w._tick()
+        self.assertEqual(w.snapshot()["last_text"], "ok-text")
+        w._client = BoomClient(VisionGatewayError("gateway_error: down"))
+        w._tick()
+        snap = w.snapshot()
+        self.assertEqual(snap["last_outcome"], "failure")
+        self.assertEqual(snap["last_failure"], "VisionGatewayError")
+        self.assertEqual(snap["last_text"], "ok-text")  # persisted, not cleared
+
+    def test_last_text_bounded_to_text_max(self):
+        # The status endpoint is network-exposed; last_text must stay bounded.
+        long_text = "x" * (TEXT_MAX + 50)
+        w, _, _ = self._make(client_outcome={"ok": True, "text": long_text})
+        w._tick()
+        snap = w.snapshot()
+        self.assertEqual(snap["last_text"], "x" * TEXT_MAX)
+        self.assertEqual(len(snap["last_text"]), TEXT_MAX)
 
     def test_sdk_frame_source_none_manager(self):
         src = SdkFrameSource(None)
@@ -304,6 +345,7 @@ class TestVisionStatus(unittest.TestCase):
                 "sample_hz": DEFAULT_SAMPLE_HZ,
                 "last_outcome": None,
                 "last_failure": None,
+                "last_text": None,
                 "observations_count": 0,
             },
         )
@@ -314,6 +356,7 @@ class TestVisionStatus(unittest.TestCase):
                 "sample_hz": 0.5,
                 "last_outcome": "ok",
                 "last_failure": None,
+                "last_text": "a cat on a mat",
                 "observations_count": 3,
             }
         )
@@ -326,6 +369,7 @@ class TestVisionStatus(unittest.TestCase):
                 "sample_hz": 0.5,
                 "last_outcome": "ok",
                 "last_failure": None,
+                "last_text": "a cat on a mat",
                 "observations_count": 3,
             },
         )
