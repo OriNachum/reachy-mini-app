@@ -81,7 +81,7 @@ def _default_transport(
 ) -> tuple[int, bytes]:
     """Blocking POST via stdlib urllib. Returns ``(status, body)``."""
     req = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
         return resp.status, resp.read()
 
 
