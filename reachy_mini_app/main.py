@@ -16,6 +16,7 @@ from reachy_mini_app.phase1.features import (
     DEMO_ANTENNA_CAP_DEG,
     DEMO_YAW_CAP_DEG,
     clamp_amplitude,
+    motion_posture,
     resolve_features,
 )
 from reachy_mini_app.phase1.hats.config_loader import HatConfigError, HatConfigLoader
@@ -257,13 +258,35 @@ class ReachyMiniApp(ReachyMiniApp):
         # so set_target afterwards drives the robot. Without this the loop's
         # set_target never moves it (motor_control_mode stays "disabled").
         #
-        # W1 supervised posture: demo_motion OFF means this app never becomes
-        # the motion authority — no enable_motors(), no set_target(); the
-        # deterministic engine remains the motion authority. ONE named
-        # warning at start, then the tick loop stays alive but idle.
+        # Motion posture (features.motion_posture) decides motor authority:
+        #   "demo" (demo_motion on) -> enable motors AND drive the trajectory
+        #       loop below.
+        #   "hold" (torque_hold on) -> enable motors to pin the present pose and
+        #       hold torque, but command NO trajectory (the V2 handoff posture).
+        #       The tick loop stays alive but idle.
+        #   "idle" (neither on)     -> this app is not the motion authority; the
+        #       deterministic engine remains so (the W1 supervised posture). ONE
+        #       named warning at start, then idle.
+        # demo_motion and torque_hold are mutually exclusive (resolve time), and
+        # the trajectory loop below stays gated on demo_motion, so "hold" never
+        # commands motion.
         demo_motion = features.demo_motion
-        if demo_motion:
+        posture = motion_posture(features)
+        if posture == "demo":
             reachy_mini.enable_motors()
+        elif posture == "hold":
+            # V2 handoff posture: energize motors to pin the present pose and
+            # hold torque, but command NO trajectory. The handoff orchestrator
+            # owns the torque hand-back (deterministic-engine restore) at
+            # session end; this mode only holds. Motors stay enabled on
+            # graceful exit (consistent with the demo posture — no
+            # disable_motors() here; releasing torque is the orchestrator's
+            # restore step, never this app's exit path).
+            reachy_mini.enable_motors()
+            LOG.info(
+                "torque-hold posture: motors enabled at present pose, "
+                "no trajectory commanded (handoff hold)"
+            )
         else:
             LOG.warning(
                 "supervised posture: demo motion off — the deterministic "

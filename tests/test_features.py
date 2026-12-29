@@ -20,6 +20,7 @@ from reachy_mini_app.phase1.features import (
     KNOWN_FEATURES,
     Features,
     clamp_amplitude,
+    motion_posture,
     resolve_features,
 )
 
@@ -35,7 +36,12 @@ except Exception as exc:  # pragma: no cover - environment-dependent
     HAVE_TESTCLIENT = False
     TESTCLIENT_SKIP_REASON = f"TestClient unavailable: {exc}"
 
-ALL_OFF = {"vision": "off", "lora_adapters": "off", "demo_motion": "off"}
+ALL_OFF = {
+    "vision": "off",
+    "lora_adapters": "off",
+    "demo_motion": "off",
+    "torque_hold": "off",
+}
 
 BACKED = {
     "PHASE1_VISION_BACKEND": "test-backend",
@@ -77,7 +83,7 @@ def make_hat_cfg(hat_tag):
 
 class TestKnownFeatures(unittest.TestCase):
     def test_known_features_tuple(self):
-        self.assertEqual(KNOWN_FEATURES, ("vision", "lora_adapters", "demo_motion"))
+        self.assertEqual(KNOWN_FEATURES, ("vision", "lora_adapters", "demo_motion", "torque_hold"))
 
     def test_one_env_var_per_feature(self):
         self.assertEqual(
@@ -86,6 +92,7 @@ class TestKnownFeatures(unittest.TestCase):
                 "vision": "PHASE1_FEATURE_VISION",
                 "lora_adapters": "PHASE1_FEATURE_LORA_ADAPTERS",
                 "demo_motion": "PHASE1_FEATURE_DEMO_MOTION",
+                "torque_hold": "PHASE1_FEATURE_TORQUE_HOLD",
             },
         )
 
@@ -96,6 +103,7 @@ class TestResolveDefaults(unittest.TestCase):
         self.assertFalse(feats.vision)
         self.assertFalse(feats.lora_adapters)
         self.assertFalse(feats.demo_motion)
+        self.assertFalse(feats.torque_hold)
 
     def test_state_shape_all_off(self):
         self.assertEqual(resolve_features({}).state(), ALL_OFF)
@@ -112,15 +120,22 @@ class TestToggleParsing(unittest.TestCase):
             "PHASE1_FEATURE_VISION": "ON",
             "PHASE1_FEATURE_LORA_ADAPTERS": "Off",
             "PHASE1_FEATURE_DEMO_MOTION": "on",
+            "PHASE1_FEATURE_TORQUE_HOLD": "OFF",
             **BACKED,
         }
         feats = resolve_features(env)
         self.assertTrue(feats.vision)
         self.assertFalse(feats.lora_adapters)
         self.assertTrue(feats.demo_motion)
+        self.assertFalse(feats.torque_hold)
         self.assertEqual(
             feats.state(),
-            {"vision": "on", "lora_adapters": "off", "demo_motion": "on"},
+            {
+                "vision": "on",
+                "lora_adapters": "off",
+                "demo_motion": "on",
+                "torque_hold": "off",
+            },
         )
 
     def test_unknown_value_raises_naming_feature_and_allowed_values(self):
@@ -175,8 +190,43 @@ class TestBackingRequirements(unittest.TestCase):
         self.assertTrue(feats.demo_motion)
         self.assertEqual(
             feats.state(),
-            {"vision": "off", "lora_adapters": "off", "demo_motion": "on"},
+            {
+                "vision": "off",
+                "lora_adapters": "off",
+                "demo_motion": "on",
+                "torque_hold": "off",
+            },
         )
+
+    def test_torque_hold_needs_no_backing(self):
+        # torque_hold, like demo_motion, gates the motion posture itself — no
+        # model/backing env var required.
+        feats = resolve_features({"PHASE1_FEATURE_TORQUE_HOLD": "on"})
+        self.assertTrue(feats.torque_hold)
+        self.assertFalse(feats.demo_motion)
+        self.assertEqual(
+            feats.state(),
+            {
+                "vision": "off",
+                "lora_adapters": "off",
+                "demo_motion": "off",
+                "torque_hold": "on",
+            },
+        )
+
+    def test_demo_motion_and_torque_hold_are_mutually_exclusive(self):
+        # Both on -> a named motion_mode_conflict at resolve time, never silent.
+        with self.assertRaises(ValueError) as ctx:
+            resolve_features(
+                {
+                    "PHASE1_FEATURE_DEMO_MOTION": "on",
+                    "PHASE1_FEATURE_TORQUE_HOLD": "on",
+                }
+            )
+        msg = str(ctx.exception)
+        self.assertTrue(msg.startswith("motion_mode_conflict:"))
+        self.assertIn("demo_motion", msg)
+        self.assertIn("torque_hold", msg)
 
 
 class TestDemoCapConstants(unittest.TestCase):
@@ -195,6 +245,37 @@ class TestDemoCapConstants(unittest.TestCase):
     def test_clamp_preserves_amplitudes_below_the_cap(self):
         self.assertEqual(clamp_amplitude(5.0, DEMO_YAW_CAP_DEG), 5.0)
         self.assertEqual(clamp_amplitude(0.0, DEMO_ANTENNA_CAP_DEG), 0.0)
+
+
+class TestMotionPosture(unittest.TestCase):
+    """motion_posture: a pure decision (no robot, no motion, no threads).
+    demo -> "demo", torque_hold -> "hold", neither -> "idle". Mutual
+    exclusivity is enforced by resolve_features (motion_mode_conflict); a
+    hand-built both-on Features still degrades to "demo" (defense in depth)."""
+
+    def test_demo_motion_is_demo_posture(self):
+        feats = Features(vision=False, lora_adapters=False, demo_motion=True)
+        self.assertEqual(motion_posture(feats), "demo")
+
+    def test_torque_hold_is_hold_posture(self):
+        feats = Features(vision=False, lora_adapters=False, demo_motion=False, torque_hold=True)
+        self.assertEqual(motion_posture(feats), "hold")
+
+    def test_neither_is_idle_posture(self):
+        feats = Features(vision=False, lora_adapters=False, demo_motion=False)
+        self.assertEqual(motion_posture(feats), "idle")
+
+    def test_demo_wins_over_torque_hold_defense_in_depth(self):
+        feats = Features(vision=False, lora_adapters=False, demo_motion=True, torque_hold=True)
+        self.assertEqual(motion_posture(feats), "demo")
+
+    def test_posture_from_resolved_env(self):
+        hold = resolve_features({"PHASE1_FEATURE_TORQUE_HOLD": "on"})
+        demo = resolve_features({"PHASE1_FEATURE_DEMO_MOTION": "on"})
+        idle = resolve_features({})
+        self.assertEqual(motion_posture(hold), "hold")
+        self.assertEqual(motion_posture(demo), "demo")
+        self.assertEqual(motion_posture(idle), "idle")
 
 
 class _StubPipeline:
@@ -241,7 +322,12 @@ class TestPhase1StatusFeatures(unittest.TestCase):
         self.assertEqual(body["counts"], {"ok": 0, "reject": 0, "abstain": 0})
         self.assertEqual(
             body["features"],
-            {"vision": "off", "lora_adapters": "off", "demo_motion": "on"},
+            {
+                "vision": "off",
+                "lora_adapters": "off",
+                "demo_motion": "on",
+                "torque_hold": "off",
+            },
         )
 
     def test_status_unconfigured_gains_features(self):

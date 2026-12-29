@@ -13,6 +13,10 @@ time, never silent:
 * ``lora_adapters`` on requires ``PHASE1_DECIDER_ADAPTER`` set; else the
   error names ``lora_adapters_unsupported``.
 * ``demo_motion`` needs no backing — it gates the scaffold loop itself.
+* ``torque_hold`` needs no backing — it gates the hold posture itself. It is
+  MUTUALLY EXCLUSIVE with ``demo_motion`` (both assume the motion authority:
+  one commands a trajectory, one holds torque without moving); enabling both
+  raises ``motion_mode_conflict`` at resolve time, never silent.
 
 "Set" follows the config.py discipline: PRESENCE of the variable name, not
 truthiness of its value (a set-but-empty value counts as set).
@@ -28,13 +32,14 @@ from dataclasses import dataclass
 from typing import Mapping
 
 # The known features, in status-route order.
-KNOWN_FEATURES = ("vision", "lora_adapters", "demo_motion")
+KNOWN_FEATURES = ("vision", "lora_adapters", "demo_motion", "torque_hold")
 
 # One env var per feature; values "on"/"off" (case-insensitive), UNSET -> off.
 FEATURE_ENV_VARS = {
     "vision": "PHASE1_FEATURE_VISION",
     "lora_adapters": "PHASE1_FEATURE_LORA_ADAPTERS",
     "demo_motion": "PHASE1_FEATURE_DEMO_MOTION",
+    "torque_hold": "PHASE1_FEATURE_TORQUE_HOLD",
 }
 
 # Backing env vars: a feature turned on without its backing is a named error.
@@ -58,10 +63,15 @@ class Features:
     vision: bool
     lora_adapters: bool
     demo_motion: bool
+    # Default-off + backward-compatible: existing Features(vision=, lora_
+    # adapters=, demo_motion=) constructions keep working (torque_hold
+    # defaults False). resolve_features always passes it explicitly.
+    torque_hold: bool = False
 
     def state(self) -> dict[str, str]:
         """Status-route shape: {"vision": "off", "lora_adapters": "off",
-        "demo_motion": "off"} — one "on"/"off" string per known feature."""
+        "demo_motion": "off", "torque_hold": "off"} — one "on"/"off" string
+        per known feature."""
         return {name: (_ON if getattr(self, name) else _OFF) for name in KNOWN_FEATURES}
 
 
@@ -111,7 +121,37 @@ def resolve_features(env: Mapping[str, str] | None = None) -> Features:
             "lora_adapters_unsupported: no decision adapter configured — set "
             f"{ENV_DECIDER_ADAPTER} or keep lora_adapters off"
         )
+    if toggles["demo_motion"] and toggles["torque_hold"]:
+        raise ValueError(
+            "motion_mode_conflict: demo_motion and torque_hold are mutually "
+            "exclusive — both assume the motion authority (one commands a "
+            "trajectory, one holds torque without moving); enable exactly one"
+        )
     return Features(**toggles)
+
+
+def motion_posture(features: Features) -> str:
+    """Decide the app's motion posture from the resolved toggles.
+
+    Returns exactly one of:
+
+    * ``"demo"`` — ``demo_motion`` on: enable motors AND command the scaffold
+      trajectory loop.
+    * ``"hold"`` — ``torque_hold`` on (``demo_motion`` off): enable motors to
+      pin the present pose and hold torque, but command NO trajectory (the V2
+      handoff posture — the app holds the robot without moving it).
+    * ``"idle"`` — neither on: this app is not the motion authority; the
+      deterministic engine remains so (the W1 supervised posture).
+
+    ``demo_motion`` and ``torque_hold`` are mutually exclusive (enforced at
+    resolve time with ``motion_mode_conflict``), so at most one of
+    ``"demo"``/``"hold"`` can apply; ``"idle"`` is the neither-on default.
+    """
+    if features.demo_motion:
+        return "demo"
+    if features.torque_hold:
+        return "hold"
+    return "idle"
 
 
 __all__ = [
@@ -123,5 +163,6 @@ __all__ = [
     "KNOWN_FEATURES",
     "Features",
     "clamp_amplitude",
+    "motion_posture",
     "resolve_features",
 ]
