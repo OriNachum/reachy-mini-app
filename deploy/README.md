@@ -22,7 +22,7 @@ started per handoff session. Design of record:
 
 | File | Role |
 |---|---|
-| `cm4_boot_torque.sh` | CM4 oneshot: waits for the daemon, then `enable_motors()` (torque-on) via the SDK — mirrors the vendor's own boot pattern (`reachy-mini-cli sdk_transport.py:348-363`). **Torque only: no `wake_up`, no trajectory.** Strictly best-effort (always exits 0; never blocks boot). |
+| `cm4_boot_torque.sh` | CM4 oneshot: waits for the daemon, then enables torque via the daemon's **HTTP motor-mode endpoint** (`POST /api/motors/set_mode/enabled`) — equivalent to the SDK's `enable_motors()` (both reach `backend.set_motor_control_mode(Enabled)`), but needs no SDK client and no media pipeline. **Torque only: no `wake_up`, no trajectory.** Strictly best-effort (always exits 0; never blocks boot). |
 | `reachy-boot-torque.service` | System oneshot unit (`User=pollen`, `After=reachy-backend-init.service`, `WantedBy=multi-user.target`) that runs the script at boot. |
 
 **Why it exists (Gap 1).** The wireless CM4 daemon boots with
@@ -32,10 +32,26 @@ startup. With the engine retired (the migration's end state), nothing would
 torque the head at boot and it would droop ~24°. This oneshot is the boot
 droop backstop. Torque is daemon-held and survives the oneshot's exit.
 
+**Mechanism — why HTTP, not the SDK (changed 2026-12-29 at install,
+measured).** The enabler torques via the daemon's HTTP motor-mode endpoint
+(`POST /api/motors/set_mode/enabled`), *not* the `reachy_mini` SDK. The two are
+equivalent — the SDK's `enable_motors()` sends `SetTorqueCmd(on=True, ids=None)`,
+whose daemon handler (`daemon/commands.py`) calls
+`backend.set_motor_control_mode(Enabled)`, the exact same backend call the HTTP
+router (`daemon/app/routers/motors.py`) makes. The HTTP path is used because the
+SDK's `ReachyMini()` constructor eagerly builds a WebRTC media pipeline that
+requires the `webrtcsrc` GStreamer Rust element, which is **not installed on this
+CM4** (measured 2026-12-29: *"Failed to create webrtcsrc element"*) — so the SDK
+path cannot connect there at all, while the enabler only needs torque. Torque does
+not require media (verified: `set_motor_control_mode` has no media dependency in
+any backend; the daemon sets it at startup with no media client). The HTTP path
+needs no SDK, no GStreamer, and no venv — just `curl`, which the script already
+uses.
+
 **Safety.** It enables torque and commands **no motion** — `wake_up` is physical
 head motion the vendor plays so the *engine* can move the head
 (`media_client.py:622-639`); a static holder does not play it. Any failure is
-logged and ignored (exit 0), so a missing SDK or a not-yet-ready daemon can
+logged and ignored (exit 0), so a not-yet-ready daemon or a refused request can
 never wedge boot.
 
 **Install (GATED — robot-state change; operator go required).** Not installed by
