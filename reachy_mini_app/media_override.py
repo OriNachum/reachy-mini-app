@@ -31,11 +31,16 @@ What the override does:
     receive defect stays entry 53 / V3 wave — not this fix).
   * Video pads get caps-driven chain construction: wait for caps
     (bounded poll — pad-added fires before caps), then build a chain
-    that can actually negotiate the offered caps:
+    that can actually negotiate the offered caps. Evidence base
+    (probe v1/v2/v3 + the plugin's strings map): webrtcsrc's src pads
+    expose RTP packets (the consumer decodes); a link to a queue
+    (ANY caps) is accepted and persists, but only negotiates if made
+    AFTER caps exist; a raw-demanding peer link is accepted then torn
+    down. So for encoded H264:
 
       encoded (application/x-rtp, H264):
-        rtph264depay → h264parse → avdec_h264 → videoconvert →
-        videoscale → videorate → appsink(BGR)
+        queue → rtph264depay → h264parse → avdec_h264 → videoconvert →
+        videoscale → videorate → appsink(BGR)   [fallback: same minus queue]
       raw (video/x-raw):
         videoconvert → videoscale → videorate → appsink(BGR)
 
@@ -94,31 +99,38 @@ def plan_video_chain(
     Returns ``(primary, fallback, reason)``; ``primary is None`` means the
     lane degrades by name with ``reason``. ``fallback`` may be None.
 
-    For encoded H264 the PRIMARY mirrors the audio path that empirically
-    works: link the pad to a raw-demanding peer (``videoconvert``) and let
-    webrtcsrc activate its internal decode (probe v2: the audio pad linked
-    to ``audioconvert`` negotiated to raw S16LE and flowed). The SDK's
-    original failure mode is the empty link: a queue (ANY caps) or an
-    x-rtp peer leaves webrtcsrc's video pad at caps=None (probe v2) —
-    nothing flows. The FALLBACK is the external decode chain
-    (``rtph264depay → h264parse → avdec_h264 → …``) for the case where
-    webrtcsrc does not activate internal decode.
+    Evidence base (probe v1/v2/v3 + plugin strings map, 2026-12-29):
+
+    * webrtcsrc's src pads expose RTP packets — ``get_rtp_caps_for_pad``;
+      probe3 counted 1629 buffers/6 s on ``video_0``. The consumer decodes.
+    * A link to a queue (ANY caps) is accepted and PERSISTS (probe v2:
+      ``linked=True`` for 12+ s) — but the SDK linked before caps existed,
+      so the queue negotiated nothing (``caps=None``) and the chain died at
+      the first raw-only hop.
+    * A link to a raw-demanding peer (``videoconvert``) is accepted then
+      TORN DOWN (probe3: ``linked=False`` at report time — webrtcsrc cannot
+      provide raw); a subsequent ``rtph264depay`` link was rejected.
+
+    So for encoded H264 the PRIMARY mirrors webrtcsrc's own internal chain
+    (``parsebin ! encoded_filter ! decodebin3`` per the plugin's strings
+    map) behind the queue link that empirically persists, linked AFTER caps
+    exist so the queue actually negotiates x-rtp:
+    ``queue → rtph264depay → h264parse → avdec_h264 → videoconvert →
+    videoscale → videorate → appsink``. The FALLBACK is the same decode
+    chain without the leading queue.
     """
-    raw_chain = ["videoconvert", "videoscale", "videorate"]
     if cap_name == "application/x-rtp":
         if (encoding_name or "").upper() != "H264":
             return None, None, f"unsupported RTP encoding {encoding_name!r}"
         decoder = _pick_decoder()
-        # The primary (internal-decode) chain needs no local decoder —
-        # webrtcsrc carries its own. The external fallback does.
-        external = (
-            None
-            if decoder is None
-            else ["rtph264depay", "h264parse", decoder, "videoconvert", "videoscale", "videorate"]
-        )
-        return raw_chain, external, "encoded H264 RTP"
+        if decoder is None:
+            return None, None, "no H264 decoder available"
+        decode_tail = ["videoconvert", "videoscale", "videorate"]
+        primary = ["queue", "rtph264depay", "h264parse", decoder, *decode_tail]
+        fallback = ["rtph264depay", "h264parse", decoder, *decode_tail]
+        return primary, fallback, "encoded H264 RTP"
     if cap_name.startswith("video/x-raw"):
-        return raw_chain, None, "raw video"
+        return ["videoconvert", "videoscale", "videorate"], None, "raw video"
     return None, None, f"unsupported caps {cap_name!r}"
 
 
