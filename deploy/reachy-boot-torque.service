@@ -1,0 +1,24 @@
+[Unit]
+Description=Reachy boot torque enabler (droop backstop, migration D-M1 / Gap 1)
+Documentation=file:/home/ori/git/reachy-mini-app/docs/migration-permanent-controller.md
+# Order after the backend is readied. The script ALSO polls daemon readiness
+# itself, so this ordering is a hint, not a hard dependency (the daemon is a
+# user unit; cross-domain ordering is best-effort anyway).
+After=reachy-backend-init.service
+Wants=reachy-backend-init.service
+
+[Service]
+Type=oneshot
+# Run as pollen so the SDK venv (/home/pollen/...) and the daemon's user context
+# are reachable; HOME is set explicitly because a system service does not get a
+# full PAM session environment.
+User=pollen
+Environment=HOME=/home/pollen
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/reachy-boot-torque.sh
+# The script waits up to REACHY_ENABLER_WAIT_TIMEOUT_S (default 90) for the
+# daemon, then torques. 180s gives generous headroom.
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target
