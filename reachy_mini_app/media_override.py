@@ -65,7 +65,6 @@ import logging
 from typing import Callable, Optional
 
 from gi.repository import GLib, Gst  # noqa: E402
-
 from reachy_mini.media.webrtc_client_gstreamer import GstWebRTCClient
 
 LOG = logging.getLogger(__name__)
