@@ -44,8 +44,22 @@ def test_script_is_torque_only_and_never_wakes_or_moves():
     assert "/api/move/play/wake_up" not in code
     assert ".wake_up(" not in code
     assert "/api/move/" not in code
-    # What it DOES do: enable torque via the SDK.
-    assert "enable_motors" in code
+    # What it DOES do: enable torque via the daemon's motor-mode endpoint.
+    # POST set_mode/enabled == the SDK's enable_motors(): both reach
+    # backend.set_motor_control_mode(Enabled) (daemon/commands.py +
+    # routers/motors.py). It sets the motor control mode (position hold); it
+    # plays no motion.
+    assert "/api/motors/set_mode/enabled" in code
+
+
+def test_script_does_not_depend_on_the_sdk_media_stack():
+    # The SDK's ReachyMini() constructor eagerly builds a WebRTC pipeline that
+    # needs the `webrtcsrc` GStreamer Rust element — NOT installed on the CM4
+    # (measured 2026-12-29), so the SDK path cannot connect there. The enabler
+    # torques via the daemon HTTP API instead and must not import the SDK.
+    code = _executable_lines(_SCRIPT.read_text())
+    assert "ReachyMini" not in code
+    assert "reachy_mini" not in code
 
 
 def test_unit_is_a_boot_oneshot_running_as_pollen():

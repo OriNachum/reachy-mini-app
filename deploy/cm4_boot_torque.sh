@@ -13,22 +13,38 @@
 # wake_up is physical head motion — the vendor plays it so the ENGINE can move
 # the head out of sleep mode (root cause: reachy-mini-cli media_client.py
 # :622-639, live 2026-08-11). A static holder only needs torque to resist
-# gravity; adding wake here would be unauthorized motion. enable_motors()
-# holds the pose; nothing moves.
+# gravity; adding wake here would be unauthorized motion. Enabling the motor
+# control mode holds the pose; nothing moves.
 #
-# PATTERN: mirrors the vendor's own boot torque-up (reachy-mini-cli
-# sdk_transport.py:348-363) — construct, acquire media if released, enable.
+# MECHANISM (changed 2026-12-29 at install, measured): torque is enabled via
+# the daemon's HTTP motor-mode endpoint (POST /api/motors/set_mode/enabled),
+# NOT via the reachy_mini SDK. The two are equivalent — the SDK's
+# enable_motors() sends SetTorqueCmd(on=True, ids=None), whose daemon handler
+# (daemon/commands.py) calls backend.set_motor_control_mode(Enabled), the exact
+# same backend call the HTTP router (daemon/app/routers/motors.py) makes. The
+# HTTP path is used because the SDK's ReachyMini() constructor eagerly builds a
+# WebRTC media pipeline that requires the `webrtcsrc` GStreamer Rust element,
+# which is NOT installed on this CM4 (measured 2026-12-29: "Failed to create
+# webrtcsrc element"), so the SDK path cannot connect here at all. The HTTP
+# path needs no SDK client and no media pipeline — torque does not require
+# media (verified: set_motor_control_mode has no media dependency in any
+# backend, and the daemon sets it at startup with no media client).
 #
-# SAFETY: strictly best-effort. A not-yet-ready daemon, a missing SDK, or any
-# error is logged and we exit 0 — this must NEVER block boot or hold the robot
-# hostage. The log line states the outcome; the unit stays "active (exited)".
+# SAFETY: strictly best-effort. A not-yet-ready daemon, a refused request, or
+# any error is logged and we exit 0 — this must NEVER block boot or hold the
+# robot hostage. The log line states the outcome; the unit stays "active
+# (exited)".
 set -u
 
-# The CLI venv carries the reachy_mini SDK on this CM4 (verified 2026-12-29).
-# Overridable so the unit need not hardcode a user-specific path.
-ENABLER_PYTHON="${REACHY_ENABLER_PYTHON:-/home/pollen/git/reachy-mini-cli/.venv/bin/python}"
 # Daemon readiness probe (localhost; the daemon is co-located on the CM4).
+# Overridable so the unit need not hardcode a host-specific value.
 DAEMON_PROBE="${REACHY_DAEMON_PROBE:-http://localhost:8000/api/daemon/status}"
+# Torque surface: the daemon's motor-mode endpoint. POST set_mode/enabled ==
+# the SDK's enable_motors() (see MECHANISM above). Torque-only: this sets the
+# motor control mode (position hold at the current pose); it plays no motion.
+MOTOR_MODE_URL="${REACHY_MOTOR_MODE_URL:-http://localhost:8000/api/motors/set_mode/enabled}"
+# Status surface: read back the mode to confirm the torque request took.
+MOTOR_STATUS_URL="${REACHY_MOTOR_STATUS_URL:-http://localhost:8000/api/motors/status}"
 WAIT_TIMEOUT_S="${REACHY_ENABLER_WAIT_TIMEOUT_S:-90}"
 
 log() { printf 'reachy-boot-torque: %s\n' "$*"; }
@@ -48,54 +64,24 @@ if [ "$ready" -ne 1 ]; then
     exit 0
 fi
 
-# 2) Enable torque via the SDK. Best-effort: never fail the boot.
-if [ ! -x "$ENABLER_PYTHON" ]; then
-    log "python interpreter missing ($ENABLER_PYTHON); not torquing (best-effort)"
+# 2) Enable torque via the daemon's motor-mode endpoint (torque-only, no motion).
+# Best-effort: a refused/failed request is logged and we exit 0 — never wedge boot.
+if ! curl -sf --max-time 5 -X POST "$MOTOR_MODE_URL" >/dev/null 2>&1; then
+    log "set_mode/enabled request failed; not torquing (best-effort)"
     exit 0
 fi
 
-"$ENABLER_PYTHON" - <<'PY'
-import sys
-
-
-def warn(msg: str) -> None:
-    print(f"reachy-boot-torque: {msg}", file=sys.stderr)
-
-
-try:
-    from reachy_mini import ReachyMini
-except Exception as err:  # noqa: BLE001
-    warn(f"SDK not importable ({err}); not torquing (best-effort)")
-    sys.exit(0)
-
-try:
-    mini = ReachyMini()
-except Exception as err:  # noqa: BLE001
-    warn(f"could not connect to daemon ({err}); not torquing (best-effort)")
-    sys.exit(0)
-
-# Mirror sdk_transport.py: acquire media only if it is released (a oneshot has
-# no other claim; we exit right after, returning it to the daemon's refcount).
-try:
-    if getattr(mini, "media_released", False):
-        acquire = getattr(mini, "acquire_media", None)
-        if acquire is not None:
-            acquire()
-except Exception as err:  # noqa: BLE001
-    warn(f"acquire_media failed (continuing to torque): {err}")
-
-try:
-    enable = getattr(mini, "enable_motors", None)
-    if enable is not None:
-        enable()
-        print("reachy-boot-torque: torque enabled (motors enabled)")
-    else:
-        warn("SDK exposes no enable_motors; not torquing (best-effort)")
-except Exception as err:  # noqa: BLE001
-    warn(f"enable_motors failed ({err}); head may droop until a controller connects")
+# 3) Read the mode back to confirm the torque request took (best-effort logging;
+#    never fail the boot on a verification hiccup).
+mode="$(curl -sf --max-time 3 "$MOTOR_STATUS_URL" 2>/dev/null || true)"
+case "$mode" in
+    *'"mode":"enabled"'*)
+        log "torque enabled (motors enabled)"
+        ;;
+    *)
+        log "torque requested but mode not confirmed (status: ${mode:-unreachable}); head may droop until a controller connects"
+        ;;
+esac
 
 # Always exit 0: a boot droop backstop must never block boot on its own failure.
-sys.exit(0)
-PY
-
 exit 0
