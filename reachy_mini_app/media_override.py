@@ -65,7 +65,6 @@ import logging
 from typing import Callable, Optional
 
 from gi.repository import GLib, Gst  # noqa: E402
-
 from reachy_mini.media.webrtc_client_gstreamer import GstWebRTCClient
 
 LOG = logging.getLogger(__name__)
@@ -198,12 +197,12 @@ def _try_chain(client: GstWebRTCClient, pad, caps, elements: list[str], label: s
         if pad_linked:
             try:
                 pad.unlink(created[0].get_static_pad("sink"))
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001  # nosec B110
                 pass
         for element in created:
             try:
                 client._pipeline_record.remove(element)
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001  # nosec B110
                 pass
         return False
 

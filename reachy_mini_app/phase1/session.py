@@ -53,8 +53,8 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlparse, urlunsplit
 from typing import Callable
+from urllib.parse import urlparse, urlunsplit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_GATE_SCRIPT = REPO_ROOT / "scripts" / "unit_health.py"

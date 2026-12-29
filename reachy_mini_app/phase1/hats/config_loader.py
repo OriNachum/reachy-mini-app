@@ -49,6 +49,15 @@ REQUIRED_KEYS = ("tag", "instructions", "voice", "adapters", "permissions", "pre
 #: Adapter slots a hat may name (design §6: decision-model adapter, VLA adapter).
 ADAPTER_SLOTS = ("decision", "vla")
 
+#: Optional hat keys (allowed but not required). ``decider`` names the decider
+#: domain the hat targets — the §10 R-LORA seam: the hat loader returns an
+#: explicit decider domain, threaded into GatewayProposer.
+OPTIONAL_KEYS = ("decider",)
+
+#: Default decider domain when a hat does not name one (§10 R-LORA: default
+#: ``general`` — the domain already served on the decider host).
+DEFAULT_DECIDER_DOMAIN = "general"
+
 
 class HatConfigError(ValueError):
     """Raised when a hat cannot be configured or loaded.
@@ -88,8 +97,9 @@ class HatConfigLoader:
         """Load the hat definition for ``hat_tag`` and resolve it.
 
         Returns the active config dict: ``tag``, ``instructions``,
-        ``voice``, resolved ``adapters``, granted ``permissions`` (the
-        intersection with the base ceiling) and ``preferences``.
+        ``voice``, resolved ``adapters``, the explicit ``decider_domain``
+        (the hat's decider, default ``general``), granted ``permissions``
+        (the intersection with the base ceiling) and ``preferences``.
         ``notes`` carries named notes (e.g. ``adapter_unregistered``).
         """
         definition = self._load_definition(hat_tag)
@@ -99,12 +109,14 @@ class HatConfigLoader:
 
         capabilities = self._check_permissions(hat_tag, definition["permissions"])
         adapters, notes = self._resolve_adapters(hat_tag, definition["adapters"])
+        decider_domain = self._resolve_decider_domain(hat_tag, definition)
 
         return {
             "tag": hat_tag,
             "instructions": instructions,
             "voice": voice,
             "adapters": adapters,
+            "decider_domain": decider_domain,
             "permissions": {"capabilities": capabilities},
             "preferences": preferences,
             "notes": notes,
@@ -140,7 +152,7 @@ class HatConfigLoader:
                     f"hat_definition_invalid: '{filename}' missing required key '{key}'"
                 )
         for key in raw:
-            if key not in REQUIRED_KEYS:
+            if key not in REQUIRED_KEYS and key not in OPTIONAL_KEYS:
                 raise HatConfigError(f"hat_definition_invalid: '{filename}' unknown key '{key}'")
 
     def _check_permissions(self, hat_tag: str, permissions: Any) -> list[str]:
@@ -193,3 +205,22 @@ class HatConfigLoader:
                 continue
             resolved[slot] = self._registry[name]
         return resolved, notes
+
+    @staticmethod
+    def _resolve_decider_domain(hat_tag: str, definition: Mapping[str, Any]) -> str:
+        """Return the hat's explicit decider domain (the §10 R-LORA seam).
+
+        A hat may name a decider domain via the optional ``decider`` key; when
+        absent the domain falls back to ``general`` (the default served domain).
+        A present-but-invalid value is a named error, never silent — the domain
+        is threaded into GatewayProposer, so a bad value must not pass through.
+        """
+        raw = definition.get("decider")
+        if raw is None:
+            return DEFAULT_DECIDER_DOMAIN
+        if not isinstance(raw, str) or not raw.strip():
+            raise HatConfigError(
+                f"hat_definition_invalid: hat '{hat_tag}' 'decider' must be a "
+                "non-empty string naming the decider domain"
+            )
+        return raw

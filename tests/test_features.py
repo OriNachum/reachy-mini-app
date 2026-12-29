@@ -9,6 +9,7 @@ lora-on-without-adapter named errors; demo clamp constants <= 10.0; the
 
 import os
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from reachy_mini_app.phase1.config import Phase1Config
@@ -51,6 +52,26 @@ def make_cfg(spool_dir):
         mic_source="none",
         spool_dir=spool_dir,
         hat_dir=None,
+    )
+
+
+#: The example hats shipped with the repo (design §6), used to verify a real
+#: hat loads end-to-end through _hat_block.
+EXAMPLES_DIR = Path(__file__).resolve().parents[1] / "hats" / "examples"
+
+
+def make_hat_cfg(hat_tag):
+    """A phase1 config with PHASE1_HAT_DIR + PHASE1_HAT_TAG pointed at an
+    example hat (spool unset -> no pipeline threads)."""
+    return Phase1Config(
+        realtime_url=None,
+        realtime_api_key=None,
+        realtime_api_key_is_set=False,
+        app_host=None,
+        mic_source="none",
+        spool_dir=None,
+        hat_dir=str(EXAMPLES_DIR),
+        hat_tag=hat_tag,
     )
 
 
@@ -244,8 +265,50 @@ class TestPhase1StatusFeatures(unittest.TestCase):
                     "last_text": None,
                     "observations_count": 0,
                 },
+                "hat": {"hat": "not configured"},
             },
         )
+
+
+@unittest.skipUnless(HAVE_TESTCLIENT, TESTCLIENT_SKIP_REASON)
+class TestHatBlock(unittest.TestCase):
+    """_hat_block: the /phase1/status hat surface — an example hat loads
+    end-to-end (PHASE1_HAT_DIR + PHASE1_HAT_TAG), a bad tag degrades by name,
+    unset -> a named "not configured" block. Mirrors the vision degradation
+    pattern: a hat error never crashes the runtime."""
+
+    def test_unconfigured_hat_block_is_named(self):
+        cfg = make_cfg(None)  # hat_dir None, hat_tag None
+        self.assertEqual(main_mod._hat_block(cfg), {"hat": "not configured"})
+
+    def test_example_hat_loads_end_to_end(self):
+        # PHASE1_HAT_DIR + PHASE1_HAT_TAG -> the chef example hat loads and
+        # its explicit decider_domain (the §10 R-LORA seam) is surfaced.
+        block = main_mod._hat_block(make_hat_cfg("chef"))
+        self.assertEqual(block["hat"], "active")
+        self.assertEqual(block["tag"], "chef")
+        self.assertEqual(block["decider_domain"], "general")
+        self.assertEqual(block["notes"], [])
+
+    def test_unknown_tag_degrades_by_name(self):
+        # A hat that does not exist must NOT crash the runtime; it surfaces
+        # the named hat_not_found error.
+        block = main_mod._hat_block(make_hat_cfg("nonexistent-hat"))
+        self.assertEqual(block["hat"], "error")
+        self.assertIn("hat_not_found", block["error"])
+
+    def test_hat_dir_set_but_tag_unset_is_not_configured(self):
+        cfg = Phase1Config(
+            realtime_url=None,
+            realtime_api_key=None,
+            realtime_api_key_is_set=False,
+            app_host=None,
+            mic_source="none",
+            spool_dir=None,
+            hat_dir=str(EXAMPLES_DIR),
+            hat_tag=None,
+        )
+        self.assertEqual(main_mod._hat_block(cfg), {"hat": "not configured"})
 
 
 if __name__ == "__main__":

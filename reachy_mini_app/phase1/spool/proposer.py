@@ -41,7 +41,14 @@ LOG = logging.getLogger(__name__)
 PROPOSAL_SOURCE = "gateway-proposer"
 
 SYSTEMONE_PATH = "/v1/systemone"
-MODEL_HEADER = "decider:general"
+
+#: Default decider domain (§10 R-LORA: the hat→proposer seam defaults to
+#: ``general`` — the domain already served on the decider host).
+DEFAULT_DECIDER_DOMAIN = "general"
+
+#: Default model header (X-Lobes-Model): the general decider domain. A hat's
+#: explicit decider_domain overrides this; the wire body stays byte-identical.
+MODEL_HEADER = f"decider:{DEFAULT_DECIDER_DOMAIN}"
 
 # Bounded retry discipline: never a silent retry storm.
 DEFAULT_MAX_ATTEMPTS = 3
@@ -97,6 +104,7 @@ class GatewayProposer:
     def __init__(
         self,
         cfg: Phase1Config,
+        decider_domain: str = DEFAULT_DECIDER_DOMAIN,
         gateway_url: str | None = None,
         api_key: str | None = None,
         transport: Callable[..., Any] | None = None,
@@ -107,6 +115,7 @@ class GatewayProposer:
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.cfg = cfg
+        self._decider_domain = decider_domain
         self._explicit_url = gateway_url
         self._api_key = api_key if api_key is not None else cfg.realtime_api_key
         self._transport = transport
@@ -136,14 +145,15 @@ class GatewayProposer:
     # -- decision path ----------------------------------------------------
 
     def request_decision(self, state: str, questions: list[dict[str, Any]]) -> dict[str, Any]:
-        """POST /v1/systemone (X-Lobes-Model: decider:general) and return the
-        structured decision body. Bounded attempts only; every failure ends
-        in a NAMED drop (recorded + raised as ProposerDropError), never a
-        silent retry storm and never a fall-back to general."""
+        """POST /v1/systemone (X-Lobes-Model: decider:<domain>, default
+        decider:general) and return the structured decision body. Bounded
+        attempts only; every failure ends in a NAMED drop (recorded + raised
+        as ProposerDropError), never a silent retry storm and never a
+        fall-back to general."""
         url = self._resolve_url()
         headers = {
             "Content-Type": "application/json",
-            "X-Lobes-Model": MODEL_HEADER,
+            "X-Lobes-Model": f"decider:{self._decider_domain}",
         }
         if self._api_key is not None:
             headers["Authorization"] = f"Bearer {self._api_key}"
@@ -230,6 +240,23 @@ class GatewayProposer:
             json.dump(proposal, fh)
         os.replace(tmp, final)  # atomic rename-on-write
         return final
+
+
+def proposer_for_hat(
+    cfg: Phase1Config,
+    hat_config: Mapping[str, Any],
+    **proposer_kwargs: Any,
+) -> GatewayProposer:
+    """The hat→proposer seam (§10 R-LORA): build a GatewayProposer targeting
+    the active hat's explicit decider domain.
+
+    ``hat_config`` is a ``HatConfigLoader.load()`` result; its
+    ``decider_domain`` is threaded into the proposer's ``X-Lobes-Model``
+    header. The ``/v1/systemone`` wire body is unchanged. Any extra
+    ``proposer_kwargs`` (transport, api_key, gateway_url, ...) are forwarded —
+    unit tests inject a mock transport; nothing here touches the network.
+    """
+    return GatewayProposer(cfg, decider_domain=hat_config["decider_domain"], **proposer_kwargs)
 
 
 def _retry_after_seconds(headers: Mapping[str, str] | Any) -> float | None:

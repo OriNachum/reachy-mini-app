@@ -26,6 +26,7 @@ ENV_APP_HOST = "REACHY_APP_HOST"
 ENV_MIC_SOURCE = "PHASE1_MIC_SOURCE"
 ENV_SPOOL_DIR = "PHASE1_SPOOL_DIR"
 ENV_HAT_DIR = "PHASE1_HAT_DIR"
+ENV_HAT_TAG = "PHASE1_HAT_TAG"
 
 ENV_VISION_BACKEND = "PHASE1_VISION_BACKEND"
 ENV_VISION_TIMEOUT = "PHASE1_VISION_TIMEOUT_S"
@@ -67,6 +68,7 @@ class Phase1Config:
     mic_source: str
     spool_dir: str | None
     hat_dir: str | None
+    hat_tag: str | None = None
     vision_url: str | None = None
     vision_api_key_is_set: bool = False
     vision_timeout: float = DEFAULT_VISION_TIMEOUT_S
@@ -108,6 +110,7 @@ def resolve(env: Mapping[str, str] | None = None) -> Phase1Config:
         mic_source=mic,
         spool_dir=e.get(ENV_SPOOL_DIR),
         hat_dir=e.get(ENV_HAT_DIR),
+        hat_tag=e.get(ENV_HAT_TAG),
         vision_url=vision_url,
         vision_api_key_is_set=vision_api_key_is_set,
         vision_timeout=vision_timeout,

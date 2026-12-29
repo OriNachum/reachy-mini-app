@@ -18,6 +18,7 @@ from reachy_mini_app.phase1.features import (
     clamp_amplitude,
     resolve_features,
 )
+from reachy_mini_app.phase1.hats.config_loader import HatConfigError, HatConfigLoader
 from reachy_mini_app.phase1.pipeline import SpoolPipeline
 from reachy_mini_app.phase1.session import (
     SessionFlow,
@@ -66,6 +67,11 @@ def register_phase1_routes(
     IPs. ``last_text`` is the scene description from the most recent
     successful sample (bounded to TEXT_MAX), so an operator can see what the
     robot last described, not just the outcome label.
+
+    GET /phase1/status also carries a "hat" block on BOTH shapes: the active
+    NFC hat config loaded from PHASE1_HAT_DIR/PHASE1_HAT_TAG (including its
+    explicit decider_domain — the hat→proposer seam of §10 R-LORA), degrading
+    by name on a HatConfigError, or {"hat": "not configured"} when unset.
     """
     factory = pipeline_factory if pipeline_factory is not None else SpoolPipeline
     if features is None:
@@ -84,7 +90,12 @@ def register_phase1_routes(
 
         @settings_app.get("/phase1/status")
         def phase1_status():
-            return {**pipeline.state(), "features": features.state(), "vision": vision_block()}
+            return {
+                **pipeline.state(),
+                "features": features.state(),
+                "vision": vision_block(),
+                "hat": _hat_block(cfg),
+            }
 
         @settings_app.post("/phase1/mute")
         def phase1_mute(state: MuteState):
@@ -98,7 +109,12 @@ def register_phase1_routes(
 
     @settings_app.get("/phase1/status")
     def phase1_status_unconfigured():
-        return {"phase1": "not configured", "features": features.state(), "vision": vision_block()}
+        return {
+            "phase1": "not configured",
+            "features": features.state(),
+            "vision": vision_block(),
+            "hat": _hat_block(cfg),
+        }
 
     @settings_app.post("/phase1/mute")
     def phase1_mute_unconfigured():
@@ -117,6 +133,33 @@ def _disabled_vision_block() -> dict[str, Any]:
         "last_failure": None,
         "last_text": None,
         "observations_count": 0,
+    }
+
+
+def _hat_block(cfg) -> dict[str, Any]:
+    """Build the /phase1/status "hat" block: the active NFC hat config.
+
+    Loads the hat named by PHASE1_HAT_TAG from PHASE1_HAT_DIR (when both are
+    set) and surfaces its explicit decider_domain — the hat→proposer seam
+    (§10 R-LORA): the hat's decider domain, which the proposer layer threads
+    into GatewayProposer's X-Lobes-Model header (seam function
+    ``spool.proposer.proposer_for_hat``; covered by tests, not invoked here —
+    the status route surfaces state, it does not build proposers). Degrades
+    BY NAME: a HatConfigError never crashes the runtime; it surfaces as a
+    named error block (mirroring the vision frame_source_unavailable pattern).
+    Unconfigured (dir or tag unset) -> a named "not configured" block.
+    """
+    if not (cfg.hat_dir and cfg.hat_tag):
+        return {"hat": "not configured"}
+    try:
+        hat_config = HatConfigLoader(cfg).load(cfg.hat_tag)
+    except HatConfigError as exc:
+        return {"hat": "error", "error": str(exc)}
+    return {
+        "hat": "active",
+        "tag": hat_config["tag"],
+        "decider_domain": hat_config["decider_domain"],
+        "notes": hat_config["notes"],
     }
 
 

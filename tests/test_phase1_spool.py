@@ -8,6 +8,7 @@ bounded-backoff + named-drop error paths (404 model_not_found /
 role_infeasible, 503 backend_unavailable + Retry-After — never a silent
 retry storm).
 """
+
 import json
 import os
 import tempfile
@@ -26,6 +27,7 @@ from reachy_mini_app.phase1.spool.proposer import (
     NamedDrop,
     ProposerDropError,
     derive_gateway_url,
+    proposer_for_hat,
 )
 
 
@@ -99,8 +101,10 @@ class RoundTripTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as spool:
             transport = FakeTransport([FakeResponse(200, MOCK_DECISION)])
             proposer = GatewayProposer(
-                make_cfg(spool), gateway_url="http://gateway.example:8000",
-                api_key="test-key", transport=transport,
+                make_cfg(spool),
+                gateway_url="http://gateway.example:8000",
+                api_key="test-key",
+                transport=transport,
             )
             decision = proposer.request_decision(
                 "state: pick a gear",
@@ -139,11 +143,14 @@ class RoundTripTests(unittest.TestCase):
     def test_gateway_url_derived_from_realtime_url(self):
         cfg = Phase1Config(
             realtime_url="wss://gateway.example:8000/v1/realtime",
-            realtime_api_key=None, realtime_api_key_is_set=False,
-            app_host=None, mic_source="none", spool_dir=None, hat_dir=None,
+            realtime_api_key=None,
+            realtime_api_key_is_set=False,
+            app_host=None,
+            mic_source="none",
+            spool_dir=None,
+            hat_dir=None,
         )
-        self.assertEqual(derive_gateway_url(cfg.realtime_url),
-                         "https://gateway.example:8000")
+        self.assertEqual(derive_gateway_url(cfg.realtime_url), "https://gateway.example:8000")
 
 
 class ConsumerCannotWriteTests(unittest.TestCase):
@@ -182,8 +189,7 @@ class NamedDropTests(unittest.TestCase):
             self.assertEqual([d.name for d in consumer.named_drops], [DROP_MALFORMED])
             # Never deleted: the file is quarantined under drops/.
             self.assertFalse(os.path.exists(bad))
-            quarantined = os.path.join(spool, "drops",
-                                       f"bad.{DROP_MALFORMED}.json")
+            quarantined = os.path.join(spool, "drops", f"bad.{DROP_MALFORMED}.json")
             self.assertTrue(os.path.exists(quarantined))
             with open(quarantined, encoding="utf-8") as fh:
                 self.assertEqual(json.load(fh), {"id": "", "nope": True})
@@ -194,8 +200,9 @@ class NamedDropTests(unittest.TestCase):
             consumer = SpoolConsumer(make_cfg(spool))
             consumer.scan_once()
             self.assertEqual(consumer.named_drop_counts.get("unreadable_proposal"), 1)
-            self.assertTrue(os.path.exists(
-                os.path.join(spool, "drops", "junk.unreadable_proposal.json")))
+            self.assertTrue(
+                os.path.exists(os.path.join(spool, "drops", "junk.unreadable_proposal.json"))
+            )
             self.assertTrue(os.path.exists(bad) is False)
 
     def test_unknown_source_is_named_dropped(self):
@@ -213,21 +220,27 @@ class NamedDropTests(unittest.TestCase):
             self.assertEqual(consumer.named_drop_counts.get(DROP_UNKNOWN_SOURCE), 1)
             self.assertEqual(received, [])  # never dispatched
             self.assertFalse(os.path.exists(path))
-            self.assertTrue(os.path.exists(
-                os.path.join(spool, "drops", f"foreign.{DROP_UNKNOWN_SOURCE}.json")))
+            self.assertTrue(
+                os.path.exists(os.path.join(spool, "drops", f"foreign.{DROP_UNKNOWN_SOURCE}.json"))
+            )
 
 
 class ErrorPathTests(unittest.TestCase):
     def test_503_retry_after_is_bounded_backoff_then_named_drop(self):
         sleeps = []
-        transport = FakeTransport([
-            FakeResponse(503, {"code": "backend_unavailable"},
-                         headers={"Retry-After": "2"}),
-        ])
+        transport = FakeTransport(
+            [
+                FakeResponse(503, {"code": "backend_unavailable"}, headers={"Retry-After": "2"}),
+            ]
+        )
         proposer = GatewayProposer(
-            make_cfg(None), gateway_url="http://gateway.example:8000",
-            transport=transport, max_attempts=3, backoff_base_seconds=0.5,
-            max_backoff_seconds=30.0, sleep=sleeps.append,
+            make_cfg(None),
+            gateway_url="http://gateway.example:8000",
+            transport=transport,
+            max_attempts=3,
+            backoff_base_seconds=0.5,
+            max_backoff_seconds=30.0,
+            sleep=sleeps.append,
         )
         with self.assertRaises(ProposerDropError) as ctx:
             proposer.request_decision("state", [])
@@ -240,14 +253,16 @@ class ErrorPathTests(unittest.TestCase):
         self.assertTrue(all(0 < s <= 30.0 for s in sleeps))
         # Retry-After honoured: first backoff is at least the header value.
         self.assertGreaterEqual(sleeps[0], 2.0)
-        self.assertEqual([d.name for d in proposer.named_drops],
-                         ["backend_unavailable"])
+        self.assertEqual([d.name for d in proposer.named_drops], ["backend_unavailable"])
 
     def test_404_model_not_found_is_never_retried(self):
         transport = FakeTransport([FakeResponse(404, {"code": "model_not_found"})])
         proposer = GatewayProposer(
-            make_cfg(None), gateway_url="http://gateway.example:8000",
-            transport=transport, max_attempts=5, sleep=lambda _s: None,
+            make_cfg(None),
+            gateway_url="http://gateway.example:8000",
+            transport=transport,
+            max_attempts=5,
+            sleep=lambda _s: None,
         )
         with self.assertRaises(ProposerDropError) as ctx:
             proposer.request_decision("state", [])
@@ -258,8 +273,11 @@ class ErrorPathTests(unittest.TestCase):
     def test_404_role_infeasible_is_never_retried(self):
         transport = FakeTransport([FakeResponse(404, {"code": "role_infeasible"})])
         proposer = GatewayProposer(
-            make_cfg(None), gateway_url="http://gateway.example:8000",
-            transport=transport, max_attempts=5, sleep=lambda _s: None,
+            make_cfg(None),
+            gateway_url="http://gateway.example:8000",
+            transport=transport,
+            max_attempts=5,
+            sleep=lambda _s: None,
         )
         with self.assertRaises(ProposerDropError) as ctx:
             proposer.request_decision("state", [])
@@ -269,8 +287,11 @@ class ErrorPathTests(unittest.TestCase):
     def test_transport_error_is_bounded_not_a_storm(self):
         transport = FakeTransport([ConnectionError("boom")])
         proposer = GatewayProposer(
-            make_cfg(None), gateway_url="http://gateway.example:8000",
-            transport=transport, max_attempts=3, sleep=lambda _s: None,
+            make_cfg(None),
+            gateway_url="http://gateway.example:8000",
+            transport=transport,
+            max_attempts=3,
+            sleep=lambda _s: None,
         )
         with self.assertRaises(ProposerDropError) as ctx:
             proposer.request_decision("state", [])
@@ -280,18 +301,100 @@ class ErrorPathTests(unittest.TestCase):
     def test_api_key_never_leaks_into_drop_records(self):
         transport = FakeTransport([FakeResponse(503, {"code": "backend_unavailable"})])
         proposer = GatewayProposer(
-            make_cfg(None), gateway_url="http://gateway.example:8000",
-            api_key="super-secret-key", transport=transport, max_attempts=2,
+            make_cfg(None),
+            gateway_url="http://gateway.example:8000",
+            api_key="super-secret-key",
+            transport=transport,
+            max_attempts=2,
             sleep=lambda _s: None,
         )
         with self.assertRaises(ProposerDropError):
             proposer.request_decision("state", [])
         blob = json.dumps([d.__dict__ for d in proposer.named_drops]) + str(
-            [d for d in proposer.named_drops])
+            [d for d in proposer.named_drops]
+        )
         self.assertNotIn("super-secret-key", blob)
         # The key travels to the transport in-process only (header present).
-        self.assertEqual(transport.calls[0]["headers"]["Authorization"],
-                         "Bearer super-secret-key")
+        self.assertEqual(transport.calls[0]["headers"]["Authorization"], "Bearer super-secret-key")
+
+
+class TestDeciderDomainSeam(unittest.TestCase):
+    """The §10 R-LORA seam: a hat's decider_domain threads into the proposer.
+
+    GatewayProposer accepts an explicit decider_domain and stamps it on the
+    X-Lobes-Model header (default ``general`` — backward compatible); the
+    /v1/systemone wire body stays byte-identical. proposer_for_hat builds a
+    proposer from a loaded hat config, threading its decider_domain. Mock
+    transport only — NO network.
+    """
+
+    def test_default_domain_is_general_backward_compatible(self):
+        with tempfile.TemporaryDirectory() as spool:
+            transport = FakeTransport([FakeResponse(200, MOCK_DECISION)])
+            proposer = GatewayProposer(
+                make_cfg(spool),
+                gateway_url="http://gateway.example:8000",
+                transport=transport,
+            )
+            proposer.request_decision("state", [{"name": "q", "type": "choice"}])
+            call = transport.calls[0]
+            self.assertEqual(call["headers"]["X-Lobes-Model"], MODEL_HEADER)
+            self.assertEqual(MODEL_HEADER, "decider:general")
+
+    def test_explicit_domain_is_stamped_on_header(self):
+        with tempfile.TemporaryDirectory() as spool:
+            transport = FakeTransport([FakeResponse(200, MOCK_DECISION)])
+            proposer = GatewayProposer(
+                make_cfg(spool),
+                decider_domain="reachy-v1",
+                gateway_url="http://gateway.example:8000",
+                transport=transport,
+            )
+            proposer.request_decision("state", [{"name": "q", "type": "choice"}])
+            self.assertEqual(transport.calls[0]["headers"]["X-Lobes-Model"], "decider:reachy-v1")
+
+    def test_body_unchanged_with_custom_domain(self):
+        # The wire body carries no routable model regardless of the domain.
+        with tempfile.TemporaryDirectory() as spool:
+            transport = FakeTransport([FakeResponse(200, MOCK_DECISION)])
+            proposer = GatewayProposer(
+                make_cfg(spool),
+                decider_domain="reachy-v1",
+                gateway_url="http://gateway.example:8000",
+                transport=transport,
+            )
+            proposer.request_decision("state: x", [{"name": "gear", "type": "choice"}])
+            body = json.loads(transport.calls[0]["body"])
+            self.assertNotIn("model", body)
+            self.assertEqual(body["state"], "state: x")
+
+    def test_seam_function_threads_hat_domain_into_proposer(self):
+        # proposer_for_hat: a loaded hat config's decider_domain reaches the
+        # proposer's header.
+        with tempfile.TemporaryDirectory() as spool:
+            transport = FakeTransport([FakeResponse(200, MOCK_DECISION)])
+            hat_config = {"tag": "specialist", "decider_domain": "reachy-v1"}
+            proposer = proposer_for_hat(
+                make_cfg(spool),
+                hat_config,
+                gateway_url="http://gateway.example:8000",
+                transport=transport,
+            )
+            proposer.request_decision("state", [{"name": "q", "type": "choice"}])
+            self.assertEqual(transport.calls[0]["headers"]["X-Lobes-Model"], "decider:reachy-v1")
+
+    def test_seam_function_default_hat_domain_is_general(self):
+        with tempfile.TemporaryDirectory() as spool:
+            transport = FakeTransport([FakeResponse(200, MOCK_DECISION)])
+            hat_config = {"tag": "chef", "decider_domain": "general"}
+            proposer = proposer_for_hat(
+                make_cfg(spool),
+                hat_config,
+                gateway_url="http://gateway.example:8000",
+                transport=transport,
+            )
+            proposer.request_decision("state", [{"name": "q", "type": "choice"}])
+            self.assertEqual(transport.calls[0]["headers"]["X-Lobes-Model"], MODEL_HEADER)
 
 
 if __name__ == "__main__":
