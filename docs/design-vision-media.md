@@ -117,8 +117,11 @@ override in `reachy-mini-app`** — the same pattern already shipped for
    (`OriNachum/reachy_mini`) once the probe confirms the mechanism; the override is then
    removed. The fork patch is the proper home; the override is the operator-chosen
    interim.
-6. **Verification:** after deploy, `/phase1/status` vision `last_outcome` must change from
-   `frame_source_unavailable` to a real observation — that flip is the acceptance test.
+6. **Verification — ACHIEVED (2026-12-29, §10 entry 60):** the flip landed. `/phase1/status`
+   vision `last_outcome` changed from `frame_source_unavailable` / `VisionTimeoutError` to
+   `ok` and is sustained (observations climbing, zero transport errors). The last blocker was
+   a measured timeout margin — 10.52 s of Nemotron-VL inference vs the 10.0 s client default —
+   fixed in PR #35 (30 s default + `PHASE1_VISION_TIMEOUT_S` knob).
 
 ## 5. Safety and operational constraints (unchanged by this fix)
 
@@ -141,8 +144,8 @@ override in `reachy-mini-app`** — the same pattern already shipped for
 | Runtime probe (which pads the callback sees, with caps) | **landed 2026-12-29** — five bounded runs (v1–v5); mechanism confirmed then corrected (§3); logs on Thor |
 | Decoder availability on Thor (`avdec_h264` / `openh264dec`) | **resolved** — both present; `avdec_h264` preferred (§4) |
 | Media override (the chain fix itself) | **implemented + verified correct on-wire** (PR #28–#33): pad links, decode chain builds, all hops `linked=True`, zero pipeline errors; `PadLinkReturn.OK` truthiness bug fixed + regression-pinned (§3) |
-| Frame-path acceptance (`last_outcome` flips from `frame_source_unavailable`) | **BLOCKED robot-side** — the robot stopped streaming video (probe v3: 1629 buffers → v5: 0, even unlinked); entry 53's receive-transport defect now on the video side (`nicesrc0 not-linked`); needs V3 wave / operator-authorized robot-side recovery; daemon exposes no video-track status surface |
+| Frame-path acceptance (`last_outcome` flips from `frame_source_unavailable`) | **LANDED 2026-12-29 (§10 entry 60, PR #35)** — `last_outcome` flipped to `ok` and is sustained (observations climbing, zero transport errors); the full chain is proven end-to-end. The last blocker was a measured timeout margin (10.52 s inference vs the 10.0 s default), fixed (30 s + `PHASE1_VISION_TIMEOUT_S`). Residual risk: entry 53's `nicesrc0` receive defect is **intermittent** — it strikes some restarts (→ a `frame_source_unavailable` session); V3 wave queued |
 | Audio-receive `not-negotiated` on `nicesrc0` (entry 53) | separate defect, V3 audio wave, operator go |
-| SDK-fork patch carrying the same fix | cleanup after the override is proven end-to-end (frames flowing) |
+| SDK-fork patch carrying the same fix | **unblocked** — the override is proven end-to-end (frames flowing, `ok`); the cleanup may now proceed to carry the fix into `OriNachum/reachy_mini` |
 | Visible robot behavior (actuation/motion wave) | not built; operator motion-go required |
 | Item-3 calibration re-run | needs controlled motion re-test + operator go |
