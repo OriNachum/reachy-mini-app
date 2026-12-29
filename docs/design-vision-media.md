@@ -77,6 +77,11 @@ pads the callback actually sees.
 - **Probe run 2** (delegated to the untouched production routing): pad-added fires for `video_0`/`audio_0` (names match the SDK's `startswith` check — the video branch **is** entered); the SDK's chain **is** built (`queue1`, `videoconvert0`, `videoscale0`, `videorate0` all present in the pipeline); but `video_0` ends up **linked=True with caps=None** — the link happened at pad-added time, before caps existed, and negotiated nothing. `read()` → `None` ×2 — identical to production (`frame_source_unavailable`).
 - **Therefore two compounding defects:** (1) the SDK links at pad-added time before caps exist, so the negotiated link is empty; (2) even with caps present, the chain has no depayloader/decoder, so encoded `application/x-rtp` can never negotiate into `videoconvert`. The audio pad behaved differently (negotiated to raw S16LE 16 kHz/stereo once linked — webrtcsrc's internal OPUS decode activated); the audio-receive `not-negotiated` on `nicesrc0` remains entry 53's defect, queued for the V3 wave.
 
+**Post-fix verification + a corrected mechanism (probe v3/v4/v5 + a local binding probe, 2026-12-29 — §10 entry 59):** the override shipped (PR #28–#33) and the chain is now **verified correct on-wire** — the pad links, the decode chain builds, every hop reads `linked=True`, zero pipeline errors. Two findings refined the picture:
+
+- **A one-line truthiness bug sabotaged the first five deploys (measured, then fixed in PR #33).** `Gst.Pad.link()` returns a `Gst.PadLinkReturn` **enum**, and `PadLinkReturn.OK` has value `0` and is **falsy** in PyGObject. The override's `if not pad.link(...)` was exactly inverted — it tore down *successful* links and silently proceeded on *refused* ones. That is why earlier runs reported "link failed" against peers that actually linked, and "built" a chain that was never connected. Fixed by comparing `!= Gst.PadLinkReturn.OK`; the test fake now returns the genuine enum so every success-path test guards against a regression.
+- **"Linking stops the push" was a false hypothesis, refuted by probe v5.** Probe v3 (06:11) saw `video_0` push 1629 RTP buffers/6 s while effectively unlinked; probes v4/v5 (06:41–06:46) saw **zero** — and in v5 the *unlinked* pad also saw zero, with the pipeline failing `nicesrc0: not-linked` (entry 53's receive-transport defect, now on the video side). The real variable is **robot/transport state over time**, not the app's chain. **The frame path is blocked upstream of the override, at the robot/transport** — the robot stopped streaming video, and the daemon exposes no video-track status surface to observe why from Thor. The override is correct and stays; the acceptance flip (`last_outcome`) is pending robot-side video delivery (V3 wave / operator-authorized robot-side recovery).
+
 ## 4. Fix design — app-level override (operator-confirmed)
 
 Operator directive (verbatim, 2026-12-29): *"But old code can be controlled by our app.
@@ -133,9 +138,11 @@ override in `reachy-mini-app`** — the same pattern already shipped for
 
 | Item | State |
 |---|---|
-| Runtime probe (which pads the callback sees, with caps) | **landed 2026-12-29** — two bounded runs; mechanism confirmed (§3); logs on Thor |
+| Runtime probe (which pads the callback sees, with caps) | **landed 2026-12-29** — five bounded runs (v1–v5); mechanism confirmed then corrected (§3); logs on Thor |
 | Decoder availability on Thor (`avdec_h264` / `openh264dec`) | **resolved** — both present; `avdec_h264` preferred (§4) |
+| Media override (the chain fix itself) | **implemented + verified correct on-wire** (PR #28–#33): pad links, decode chain builds, all hops `linked=True`, zero pipeline errors; `PadLinkReturn.OK` truthiness bug fixed + regression-pinned (§3) |
+| Frame-path acceptance (`last_outcome` flips from `frame_source_unavailable`) | **BLOCKED robot-side** — the robot stopped streaming video (probe v3: 1629 buffers → v5: 0, even unlinked); entry 53's receive-transport defect now on the video side (`nicesrc0 not-linked`); needs V3 wave / operator-authorized robot-side recovery; daemon exposes no video-track status surface |
 | Audio-receive `not-negotiated` on `nicesrc0` (entry 53) | separate defect, V3 audio wave, operator go |
-| SDK-fork patch carrying the same fix | cleanup after the override is proven |
+| SDK-fork patch carrying the same fix | cleanup after the override is proven end-to-end (frames flowing) |
 | Visible robot behavior (actuation/motion wave) | not built; operator motion-go required |
 | Item-3 calibration re-run | needs controlled motion re-test + operator go |
