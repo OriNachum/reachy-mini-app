@@ -332,7 +332,21 @@ class ReachyMiniApp(ReachyMiniApp):
             pipeline.stop()
 
 
+def _configure_app_logging() -> None:
+    """Make the app's own INFO records visible (§10 entry 64 follow-up).
+
+    Called at startup only — not at import time (configuring logging on import
+    is an anti-pattern for reusable code). The app logger had no explicit level,
+    so its effective level was WARNING (inherited): every LOG.info(...) — the
+    motion-posture / torque-hold lines included — was filtered at the logger and
+    never reached the root handler, so only WARNING+ surfaced. The SDK sets its
+    own logger to INFO for the same visibility (reachy_mini.py:148); match it.
+    """
+    LOG.setLevel(logging.INFO)
+
+
 if __name__ == "__main__":
+    _configure_app_logging()
     app = ReachyMiniApp()
     # Operator-approved (2026-12-29): app-level fix for the SDK's WebRTC
     # video pad routing — probe-confirmed root cause (§10 entry 58 gate).

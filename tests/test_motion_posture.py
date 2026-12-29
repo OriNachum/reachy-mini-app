@@ -96,5 +96,20 @@ class TestRunMotionPosture(unittest.TestCase):
         robot.disable_motors.assert_not_called()
 
 
+class TestAppLoggingConfig(unittest.TestCase):
+    def test_configure_app_logging_sets_info(self):
+        # §10 entry 64 follow-up: the app's INFO records (posture / torque-hold
+        # lines) must not be filtered at the logger level — an effective WARNING
+        # would drop them. _configure_app_logging sets INFO explicitly.
+        import logging
+
+        old = main_mod.LOG.level
+        try:
+            main_mod._configure_app_logging()
+            self.assertEqual(main_mod.LOG.getEffectiveLevel(), logging.INFO)
+        finally:
+            main_mod.LOG.setLevel(old)
+
+
 if __name__ == "__main__":
     unittest.main()
