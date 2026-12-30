@@ -13,8 +13,8 @@ from reachy_mini.utils import create_head_pose
 from reachy_mini_app.media_override import install_media_override
 from reachy_mini_app.phase1.config import (
     DEFAULT_AUDIO_SAMPLE_HZ,
-    resolve as resolve_phase1_config,
 )
+from reachy_mini_app.phase1.config import resolve as resolve_phase1_config
 from reachy_mini_app.phase1.features import (
     DEMO_ANTENNA_CAP_DEG,
     DEMO_YAW_CAP_DEG,
@@ -30,12 +30,15 @@ from reachy_mini_app.phase1.session import (
     parse_host_pin,
 )
 from reachy_mini_app.phase1.speech.mic_capture import (
-    MicCaptureProducer,
     REALTIME_INPUT_SAMPLE_RATE,
+    MicCaptureProducer,
     SdkMicSource,
 )
 from reachy_mini_app.phase1.speech.mic_source import resolve_mic_source
-from reachy_mini_app.phase1.speech.realtime_client import RealtimeClient
+from reachy_mini_app.phase1.speech.realtime_client import (
+    RealtimeClient,
+    RealtimeConnectionError,
+)
 from reachy_mini_app.phase1.speech.speech_trigger import SpeechTrigger
 from reachy_mini_app.phase1.spool.proposer import GatewayProposer
 from reachy_mini_app.phase1.vision import (
@@ -179,38 +182,75 @@ def _disabled_audio_block() -> dict[str, Any]:
     }
 
 
-def _realtime_event_source(phase1_cfg):
-    """Build a production event source reading from the gateway realtime client.
+def _shared_realtime(phase1_cfg, ws_factory=None):
+    """Build ``(send, recv)`` sharing ONE lazily-connected RealtimeClient.
 
-    Connects lazily on the first tick and degrades gracefully (returns None)
-    when no realtime URL is configured or the connection fails — no crash,
-    no retry storm (one connect attempt, then silence).
+    The gateway transcribes audio sent on a SINGLE WS session, so the
+    producer's sink and the trigger's event source MUST share one client:
+    separate clients are separate sessions, and the trigger would never see
+    the producer's transcription events. Returns ``(None, _none)`` when no
+    realtime URL is configured — capture-only / mute: nothing to send to,
+    nothing to receive (the named-unavailable path).
+
+    Lifecycle + error semantics (deliberately asymmetric, storm-safe):
+
+    - ``recv(timeout)`` DRIVES the connect: it lazily creates + connects the
+      shared client (lock-guarded, once), then reads one event. On ANY error
+      it resets the client (close + clear) and returns None — so the trigger
+      (whose _tick/_loop do not catch) stays alive, and the connect is retried
+      at the trigger's own bounded rate (no busy retry storm).
+    - ``send(pcm)`` is PASSIVE: it uses the already-connected client and raises
+      a NAMED RealtimeConnectionError when none is connected yet — the producer
+      records that as ``SINK_FAILURE`` (no crash, no retry storm). send never
+      triggers a connect, so a dead gateway cannot cause send-side connect
+      storms; only recv reconnects, at the trigger rate.
+
+    ``ws_factory`` is a test seam (an injected fake transport); production
+    uses the default websocket factory.
     """
     if phase1_cfg.realtime_url is None:
-        return lambda: None
-    state: dict = {}
+        return None, lambda: None
+    state: dict = {"ws": None}
+    lock = threading.Lock()
 
-    def _event() -> Any | None:
-        try:
-            client = state.get("ws")
-            if client is None:
-                client = RealtimeClient(phase1_cfg)
+    def _connect():
+        with lock:
+            if state["ws"] is None:
+                client = RealtimeClient(phase1_cfg, ws_factory=ws_factory)
                 client.connect()
                 state["ws"] = client
-            return client.recv_event(timeout=0.2)
-        except Exception:
-            try:
-                if state.get("ws") is not None:
-                    state["ws"].close()
-            except Exception:
-                pass
+            return state["ws"]
+
+    def _reset():
+        with lock:
+            client = state["ws"]
             state["ws"] = None
+            if client is not None:
+                try:
+                    client.close()
+                except Exception:  # nosec B110
+                    pass
+
+    def send(pcm: bytes) -> None:
+        with lock:
+            client = state["ws"]
+        if client is None:
+            # recv drives the connect; until then a send is a NAMED failure
+            # (the producer records SINK_FAILURE — never a crash, never a storm).
+            raise RealtimeConnectionError("realtime client not connected yet")
+        client.send_utterance(pcm)  # raises -> producer records SINK_FAILURE
+
+    def recv(timeout: float | None = 0.2):
+        try:
+            return _connect().recv_event(timeout=timeout)
+        except Exception:
+            _reset()
             return None
 
-    return _event
+    return send, recv
 
 
-def _start_audio_wave(phase1_cfg, features, reachy_mini):
+def _start_audio_wave(phase1_cfg, features, reachy_mini, ws_factory=None):
     """Start the mic-capture producer + speech trigger when audio_in is ON.
 
     Observation/proposal-only: no motion surface. Returns (producer, trigger,
@@ -218,6 +258,12 @@ def _start_audio_wave(phase1_cfg, features, reachy_mini):
     (mic source "none" or "local", unknown mode, or sdk mode without an owned
     media backend), surfaces the named failure audio_unsupported and starts
     nothing.
+
+    The producer's sink and the trigger's event source share ONE gateway
+    client (``_shared_realtime``): mic -> send_utterance -> gateway ->
+    transcription event -> trigger -> request_decision -> write_proposal (a
+    dry-run proposal; pipeline.execute() always raises). ``ws_factory`` is a
+    test seam (injected fake transport); production uses the default factory.
     """
     if not features.audio_in:
         return None, None, "none", None
@@ -237,15 +283,17 @@ def _start_audio_wave(phase1_cfg, features, reachy_mini):
     else:
         # "none" (mute) or "local" (not wired in this wave): not usable here.
         return None, None, mode, "audio_unsupported"
+    send, recv = _shared_realtime(phase1_cfg, ws_factory=ws_factory)
     producer = MicCaptureProducer(
         mic_source=source,
+        sink=send,
         sample_hz=phase1_cfg.audio_sample_hz,
         input_sample_rate=REALTIME_INPUT_SAMPLE_RATE,
     )
     producer.start()
     proposer = GatewayProposer(phase1_cfg)
     trigger = SpeechTrigger(
-        event_source=_realtime_event_source(phase1_cfg),
+        event_source=recv,
         proposer=proposer,
     )
     trigger.start()
