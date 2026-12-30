@@ -2001,7 +2001,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "reachy-mini", specifier = ">=1.16,<2" },
-    { name = "reachy-mini-cli", directory = "/home/ori/git/reachy-mini-cli" },
+    { name = "reachy-mini-cli", specifier = ">=0.54,<0.55" },
 ]
 
 [package.metadata.requires-dev]
@@ -2014,36 +2014,16 @@ dev = [
 
 [[package]]
 name = "reachy-mini-cli"
-version = "0.55.0"
-source = { directory = "/home/ori/git/reachy-mini-cli" }
+version = "0.54.0"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "events-cli" },
     { name = "harmonics-cli" },
     { name = "numpy" },
 ]
-
-[package.metadata]
-requires-dist = [
-    { name = "events-cli", specifier = ">=0.9" },
-    { name = "harmonics-cli", specifier = ">=0.8" },
-    { name = "numpy", specifier = ">=1.24" },
-    { name = "opencv-python-headless", marker = "extra == 'vision'", specifier = ">=4.9,<5" },
-    { name = "reachy-mini", marker = "extra == 'daemon'", specifier = ">=1.16.0,<1.17" },
-    { name = "reachy-mini", marker = "extra == 'sdk'", specifier = ">=1.16.0,<1.17" },
-    { name = "sounddevice", marker = "extra == 'bench'", specifier = ">=0.4,<0.6" },
-]
-provides-extras = ["daemon", "sdk", "cpu", "gpu", "vision", "bench"]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "bandit", specifier = ">=1.7.5" },
-    { name = "black", specifier = ">=23.7.0" },
-    { name = "flake8", specifier = ">=6.1" },
-    { name = "isort", specifier = ">=5.12.0" },
-    { name = "pytest", specifier = ">=8.0" },
-    { name = "pytest-cov", specifier = ">=4.1" },
-    { name = "pytest-xdist", specifier = ">=3.0" },
-    { name = "teken", specifier = ">=0.8" },
+sdist = { url = "https://files.pythonhosted.org/packages/49/fe/45fa1d344341e87c2d6a5d500c2d73054a6fb5bd11d6f152868b99f2995c/reachy_mini_cli-0.54.0.tar.gz", hash = "sha256:0fdd9fe1332d69b0f96aa99e70374c918077d88152502b07707ea4660ea439a3", size = 3069956, upload-time = "2026-09-06T19:13:36.232Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/3c/27/5036e376b1b5e7decb8fa32d4ae9e60fc0df09318d6728e4921965749914/reachy_mini_cli-0.54.0-py3-none-any.whl", hash = "sha256:b28ceee7ae757f57bd574e9dd5edd0e441a3c0c609f5a214f77ed5fb577e1a3c", size = 1061628, upload-time = "2026-09-06T19:13:34.408Z" },
 ]
 
 [[package]]

@@ -13,7 +13,7 @@ license = "Apache-2.0"
 license-files = ["LICENSE"]
 dependencies = [
     "reachy-mini>=1.16,<2",
-    "reachy-mini-cli",
+    "reachy-mini-cli>=0.54,<0.55",
 ]
 keywords = ["reachy-mini-app"]
 
@@ -42,5 +42,3 @@ profile = "black"
 line_length = 100
 known_first_party = ["reachy_mini_app"]
 
-[tool.uv.sources]
-reachy-mini-cli = { path = "/home/ori/git/reachy-mini-cli" }
