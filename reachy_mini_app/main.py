@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 from pydantic import BaseModel
+from reachy.behavior.audio_pump import AudioPump
 from reachy_mini import ReachyMini, ReachyMiniApp
 from reachy_mini.utils import create_head_pose
 
@@ -31,8 +32,9 @@ from reachy_mini_app.phase1.session import (
 )
 from reachy_mini_app.phase1.speech.mic_capture import (
     REALTIME_INPUT_SAMPLE_RATE,
+    AudioPumpMediaAdapter,
     MicCaptureProducer,
-    SdkMicSource,
+    PumpMicSource,
 )
 from reachy_mini_app.phase1.speech.mic_source import resolve_mic_source
 from reachy_mini_app.phase1.speech.realtime_client import (
@@ -272,14 +274,16 @@ def _start_audio_wave(phase1_cfg, features, reachy_mini, ws_factory=None):
     except ValueError:
         return None, None, "none", "audio_unsupported"
     media = getattr(reachy_mini, "media", None)
-    get_audio_sample = getattr(media, "get_audio_sample", None) if media is not None else None
-    get_input_rate = (
-        getattr(media, "get_input_audio_samplerate", None) if media is not None else None
-    )
     if mode == "sdk":
-        # SdkMicSource with an absent backend surfaces mic_source_unavailable
-        # on every tick (the named-unavailable source) and never crashes.
-        source = SdkMicSource(get_audio_sample, get_input_rate)
+        # AudioPump continuous drain over the app's existing media manager
+        # (the single owned MediaManager — no second ReachyMini client; the
+        # SDK is single-consumer). The pump owns all audio acquisition on a
+        # background daemon thread; the producer's sample() is a latch swap
+        # of pump.take(), so the tick thread does zero audio I/O.
+        adapter = AudioPumpMediaAdapter(media)
+        pump = AudioPump(adapter)
+        pump.start()
+        source = PumpMicSource(pump, adapter)
     else:
         # "none" (mute) or "local" (not wired in this wave): not usable here.
         return None, None, mode, "audio_unsupported"
