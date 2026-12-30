@@ -25,12 +25,19 @@ from unittest import mock
 
 import numpy as np
 
+from reachy_mini_app.main import (
+    _audio_block,
+    _disabled_audio_block,
+    _shared_realtime,
+    _start_audio_wave,
+    register_phase1_routes,
+)
 from reachy_mini_app.phase1.config import (
     DEFAULT_AUDIO_SAMPLE_HZ,
     ENV_AUDIO_SAMPLE_HZ,
     Phase1Config,
-    resolve as resolve_config,
 )
+from reachy_mini_app.phase1.config import resolve as resolve_config
 from reachy_mini_app.phase1.features import (
     FEATURE_ENV_VARS,
     KNOWN_FEATURES,
@@ -46,6 +53,7 @@ from reachy_mini_app.phase1.speech.mic_capture import (
     SdkMicSource,
     to_pcm16_mono_le,
 )
+from reachy_mini_app.phase1.speech.realtime_client import RealtimeConnectionError
 from reachy_mini_app.phase1.speech.speech_trigger import (
     DEFAULT_QUESTIONS,
     EMPTY_TRANSCRIPT,
@@ -53,12 +61,6 @@ from reachy_mini_app.phase1.speech.speech_trigger import (
     SpeechTrigger,
 )
 from reachy_mini_app.phase1.spool.proposer import NamedDrop, ProposerDropError
-from reachy_mini_app.main import (
-    _audio_block,
-    _disabled_audio_block,
-    _start_audio_wave,
-    register_phase1_routes,
-)
 
 KEY = "sk-audio-test-secret-do-not-log"
 
@@ -144,6 +146,51 @@ class FakeEventSource:
         if not self.events:
             return None
         return self.events.pop(0)
+
+
+class FakeRealtimeClient:
+    """A RealtimeClient stand-in that records calls; NEVER touches a network.
+
+    Scripted via class attributes (reset in each test's setUp): connect_raises
+    / send_raises / recv_raises / recv_events. Every instance is recorded in
+    ``instances`` so a test can assert the producer's sink and the trigger's
+    event source share ONE client (the whole point of _shared_realtime).
+    """
+
+    instances: list = []
+    connect_raises = None
+    send_raises = None
+    recv_raises = None
+    recv_events: list = []
+
+    def __init__(self, cfg, ws_factory=None, **kwargs):
+        self.cfg = cfg
+        self.ws_factory = ws_factory
+        self.sent = []
+        self.connected = False
+        self.closed = False
+        FakeRealtimeClient.instances.append(self)
+
+    def connect(self):
+        if FakeRealtimeClient.connect_raises is not None:
+            raise FakeRealtimeClient.connect_raises
+        self.connected = True
+        return None
+
+    def send_utterance(self, pcm):
+        if FakeRealtimeClient.send_raises is not None:
+            raise FakeRealtimeClient.send_raises
+        self.sent.append(bytes(pcm))
+
+    def recv_event(self, timeout=None, **kwargs):
+        if FakeRealtimeClient.recv_raises is not None:
+            raise FakeRealtimeClient.recv_raises
+        if FakeRealtimeClient.recv_events:
+            return FakeRealtimeClient.recv_events.pop(0)
+        return None
+
+    def close(self):
+        self.closed = True
 
 
 class FakeSettingsApp:
@@ -644,6 +691,167 @@ class TestObservationOnly(unittest.TestCase):
                     self.assertNotIn("reachy_mini.daemon", stripped)
                     self.assertNotIn("reachy_mini.motion", stripped)
                     self.assertNotIn("daemon_control", stripped)
+
+
+def _realtime_cfg(url="wss://realtime.invalid/ws", mic_source="sdk"):
+    """A Phase1Config for _shared_realtime / _start_audio_wave tests.
+
+    The URL is a non-resolving .invalid host; with RealtimeClient patched to
+    FakeRealtimeClient it is never dialed (zero live calls).
+    """
+    return Phase1Config(
+        realtime_url=url,
+        realtime_api_key=KEY,
+        realtime_api_key_is_set=True,
+        app_host=None,
+        mic_source=mic_source,
+        spool_dir=None,
+        hat_dir=None,
+    )
+
+
+class TestSharedRealtime(unittest.TestCase):
+    """_shared_realtime: ONE shared client; recv drives the connect; send is passive."""
+
+    def setUp(self):
+        FakeRealtimeClient.instances = []
+        FakeRealtimeClient.connect_raises = None
+        FakeRealtimeClient.send_raises = None
+        FakeRealtimeClient.recv_raises = None
+        FakeRealtimeClient.recv_events = []
+
+    def test_no_url_returns_none_pair(self):
+        send, recv = _shared_realtime(_realtime_cfg(url=None))
+        self.assertIsNone(send)
+        self.assertIsNone(recv())  # event source returns None (mute: nothing to read)
+
+    @mock.patch("reachy_mini_app.main.RealtimeClient", FakeRealtimeClient)
+    def test_send_before_connect_raises_named_no_storm(self):
+        send, _recv = _shared_realtime(_realtime_cfg())
+        # send is PASSIVE: not connected yet -> named failure, and it never
+        # triggers a connect (no send-side retry storm against a dead gateway).
+        with self.assertRaises(RealtimeConnectionError):
+            send(b"\x00\x01" * 10)
+        self.assertEqual(FakeRealtimeClient.instances, [])
+
+    @mock.patch("reachy_mini_app.main.RealtimeClient", FakeRealtimeClient)
+    def test_recv_connects_and_send_shares_one_client(self):
+        send, recv = _shared_realtime(_realtime_cfg())
+        FakeRealtimeClient.recv_events = [object()]
+        event = recv()
+        self.assertIsNotNone(event)
+        self.assertEqual(len(FakeRealtimeClient.instances), 1)  # recv drove the connect
+        client = FakeRealtimeClient.instances[0]
+        self.assertTrue(client.connected)
+        send(b"\x00\x01" * 10)  # now connected -> uses the SAME client
+        self.assertEqual(len(FakeRealtimeClient.instances), 1)  # still ONE shared client
+        self.assertEqual(client.sent, [b"\x00\x01" * 10])
+
+    @mock.patch("reachy_mini_app.main.RealtimeClient", FakeRealtimeClient)
+    def test_recv_swallows_error_returns_none_and_resets(self):
+        _send, recv = _shared_realtime(_realtime_cfg())
+        FakeRealtimeClient.recv_events = [object()]
+        recv()  # connect
+        client = FakeRealtimeClient.instances[0]
+        FakeRealtimeClient.recv_raises = OSError("ws died")
+        self.assertIsNone(recv())  # recv_event raises -> swallowed -> None
+        self.assertTrue(client.closed)  # reset closed the dead client
+
+    @mock.patch("reachy_mini_app.main.RealtimeClient", FakeRealtimeClient)
+    def test_connect_failure_recv_returns_none_no_crash(self):
+        send, recv = _shared_realtime(_realtime_cfg())
+        FakeRealtimeClient.connect_raises = OSError("gateway down")
+        self.assertIsNone(recv())  # connect raises -> swallowed -> None (trigger alive)
+        with self.assertRaises(RealtimeConnectionError):
+            send(b"x")  # still passive-named (never connected)
+
+
+class TestAudioSinkWiring(unittest.TestCase):
+    """_start_audio_wave wires the producer sink to the shared gateway client (Path B)."""
+
+    def setUp(self):
+        FakeRealtimeClient.instances = []
+        FakeRealtimeClient.connect_raises = None
+        FakeRealtimeClient.send_raises = None
+        FakeRealtimeClient.recv_raises = None
+        FakeRealtimeClient.recv_events = []
+
+    def _reachy(self):
+        reachy = mock.Mock()
+        reachy.media.get_audio_sample.return_value = np.array([0.1, -0.2], dtype=np.float32)
+        reachy.media.get_input_audio_samplerate.return_value = REALTIME_INPUT_SAMPLE_RATE
+        return reachy
+
+    @mock.patch("reachy_mini_app.main.RealtimeClient", FakeRealtimeClient)
+    def test_sink_wired_to_shared_client(self):
+        features = Features(
+            vision=False,
+            lora_adapters=False,
+            demo_motion=False,
+            torque_hold=False,
+            audio_in=True,
+        )
+        producer, trigger, mic_source, failure = _start_audio_wave(
+            _realtime_cfg(mic_source="sdk"), features, self._reachy()
+        )
+        producer.stop()
+        trigger.stop()
+        try:
+            self.assertIsNotNone(producer)
+            self.assertIsNotNone(trigger)
+            self.assertEqual(mic_source, "sdk")
+            self.assertIsNone(failure)
+            # the fix: the producer's sink is now WIRED (old code left sink=None)
+            # and the trigger's event source is the shared recv. Send/recv
+            # correctness itself is proven race-free in TestSharedRealtime and
+            # test_producer_tick_sends_to_shared_client below.
+            self.assertIsNotNone(producer._sink)
+            self.assertIsNotNone(trigger._event_source)
+        finally:
+            producer.stop()
+            trigger.stop()
+
+    @mock.patch("reachy_mini_app.main.RealtimeClient", FakeRealtimeClient)
+    def test_producer_tick_sends_to_shared_client(self):
+        """End-to-end sink path, race-free: no threads; drive _tick by hand.
+
+        mic sample -> PCM16 -> shared send -> the SAME client recv connected.
+        """
+        send, recv = _shared_realtime(_realtime_cfg())
+        # no scripted events: recv() still drives the connect, returns None
+        self.assertIsNone(recv())
+        self.assertEqual(len(FakeRealtimeClient.instances), 1)
+        source = FakeMicSource(np.array([0.1, -0.2], dtype=np.float32))
+        producer = MicCaptureProducer(mic_source=source, sink=send, sample_hz=0)
+        producer._tick()  # one iteration (the unit-test seam), no thread started
+        client = FakeRealtimeClient.instances[0]
+        self.assertEqual(len(client.sent), 1)  # the producer's PCM reached the client
+        self.assertTrue(client.sent[0])  # non-empty PCM16 bytes
+        snap = producer.snapshot()
+        self.assertEqual(snap["last_outcome"], "ok")
+
+    @mock.patch("reachy_mini_app.main.RealtimeClient", FakeRealtimeClient)
+    def test_no_url_sink_none_but_wave_starts(self):
+        features = Features(
+            vision=False,
+            lora_adapters=False,
+            demo_motion=False,
+            torque_hold=False,
+            audio_in=True,
+        )
+        producer, trigger, mic_source, failure = _start_audio_wave(
+            _realtime_cfg(url=None, mic_source="sdk"), features, self._reachy()
+        )
+        producer.stop()
+        trigger.stop()
+        try:
+            self.assertIsNotNone(producer)  # capture still runs (local)
+            self.assertIsNone(producer._sink)  # no gateway URL -> no sink
+            self.assertIsNone(failure)
+            self.assertEqual(mic_source, "sdk")
+        finally:
+            producer.stop()
+            trigger.stop()
 
 
 if __name__ == "__main__":

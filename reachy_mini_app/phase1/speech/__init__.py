@@ -6,8 +6,8 @@ mic-capture producer and the speech→proposal trigger.
 
 from reachy_mini_app.phase1.speech.mic_capture import (  # noqa: F401
     DEFAULT_SAMPLE_HZ,
-    MAX_SAMPLE_HZ,
     MAX_OUTCOMES,
+    MAX_SAMPLE_HZ,
     MIC_SOURCE_UNAVAILABLE,
     REALTIME_INPUT_SAMPLE_RATE,
     SINGLE_TAKE_VIOLATED,
@@ -15,8 +15,8 @@ from reachy_mini_app.phase1.speech.mic_capture import (  # noqa: F401
     MicCaptureProducer,
     MicSource,
     MicSourceUnavailableError,
-    SingleTakeError,
     SdkMicSource,
+    SingleTakeError,
     to_pcm16_mono_le,
 )
 from reachy_mini_app.phase1.speech.speech_trigger import (  # noqa: F401
