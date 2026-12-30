@@ -26,8 +26,10 @@ from reachy_mini_app.phase1.features import (
 from reachy_mini_app.phase1.hats.config_loader import HatConfigError, HatConfigLoader
 from reachy_mini_app.phase1.pipeline import SpoolPipeline
 from reachy_mini_app.phase1.session import (
+    DEFAULT_SIGNALLING_PORT,
     SessionFlow,
     SessionFlowError,
+    _default_producer_ready,
     parse_host_pin,
 )
 from reachy_mini_app.phase1.speech.mic_capture import (
@@ -41,6 +43,7 @@ from reachy_mini_app.phase1.speech.realtime_client import (
     RealtimeClient,
     RealtimeConnectionError,
 )
+from reachy_mini_app.phase1.speech.recovery import IDLE, MicRecoverySupervisor
 from reachy_mini_app.phase1.speech.speech_trigger import SpeechTrigger
 from reachy_mini_app.phase1.spool.proposer import GatewayProposer
 from reachy_mini_app.phase1.vision import (
@@ -252,7 +255,15 @@ def _shared_realtime(phase1_cfg, ws_factory=None):
     return send, recv
 
 
-def _start_audio_wave(phase1_cfg, features, reachy_mini, ws_factory=None):
+def _start_audio_wave(
+    phase1_cfg,
+    features,
+    reachy_mini,
+    ws_factory=None,
+    *,
+    media_acquired: bool = False,
+    base_url: str | None = None,
+):
     """Start the mic-capture producer + speech trigger when audio_in is ON.
 
     Observation/proposal-only: no motion surface. Returns (producer, trigger,
@@ -266,6 +277,11 @@ def _start_audio_wave(phase1_cfg, features, reachy_mini, ws_factory=None):
     transcription event -> trigger -> request_decision -> write_proposal (a
     dry-run proposal; pipeline.execute() always raises). ``ws_factory`` is a
     test seam (injected fake transport); production uses the default factory.
+
+    ``media_acquired``/``base_url`` are the SessionFlow's acquired-ledger and
+    flow base_url (wave 2): the recovery supervisor releases/re-acquires daemon
+    media only when this session owns it, media-half only, never the client or
+    the motion path.
     """
     if not features.audio_in:
         return None, None, "none", None
@@ -295,6 +311,28 @@ def _start_audio_wave(phase1_cfg, features, reachy_mini, ws_factory=None):
         input_sample_rate=REALTIME_INPUT_SAMPLE_RATE,
     )
     producer.start()
+    # Wave 2: bounded off-thread recovery supervisor watching the drain thread's
+    # staleness flag. It drops the media half (stop_recording + release daemon
+    # media only if this session acquired it), re-warms via the daemon
+    # (fail-open on no-information, fail-closed on contention), waits for the
+    # producer (session.py's producer-readiness discipline), refreshes the media
+    # handle via client.acquire_media(), swaps the pump/source into the producer
+    # (old pump closed, not leaked), and bumps generation so failure latches
+    # re-arm. Media-half only: never constructs, closes, or swaps the client.
+    recovery = MicRecoverySupervisor(
+        adapter=adapter,
+        pump=pump,
+        source=source,
+        producer=producer,
+        reachy_mini=reachy_mini,
+        base_url=base_url,
+        media_acquired=media_acquired,
+        wait_for_producer=lambda: _default_producer_ready(
+            reachy_mini.host, DEFAULT_SIGNALLING_PORT
+        ),
+    )
+    recovery.start()
+    producer._recovery_supervisor = recovery
     proposer = GatewayProposer(phase1_cfg)
     trigger = SpeechTrigger(
         event_source=recv,
@@ -392,7 +430,7 @@ def _audio_block(
         }
     snap = producer.snapshot()
     trig = trigger.snapshot() if trigger is not None else {}
-    return {
+    block = {
         "enabled": True,
         "mic_source": mic_source,
         "sample_hz": snap.get("sample_hz", DEFAULT_AUDIO_SAMPLE_HZ),
@@ -400,6 +438,23 @@ def _audio_block(
         "last_failure": snap.get("last_failure") or trig.get("last_failure") or failure,
         "proposals_written": trig.get("proposals_written", 0),
     }
+    # Wave 2 recovery surface (media-half only). With audio_in off the producer
+    # is None and the disabled block above is returned (no recovery keys);
+    # when the wave is on, the supervisor's snapshot exposes the generation,
+    # recovery state, and the last named recovery outcome.
+    _recovery = getattr(producer, "_recovery_supervisor", None)
+    if _recovery is not None:
+        ss = _recovery.snapshot()
+        block["media_generation"] = ss["media_generation"]
+        block["recovery_state"] = ss["recovery_state"]
+        block["last_recovery_outcome"] = ss["last_recovery_outcome"]
+    else:
+        # No recovery supervisor (audio on but not recovered): neutral defaults
+        # keep the status block's shape stable.
+        block["media_generation"] = 0
+        block["recovery_state"] = IDLE
+        block["last_recovery_outcome"] = None
+    return block
 
 
 class ReachyMiniApp(ReachyMiniApp):
@@ -449,7 +504,11 @@ class ReachyMiniApp(ReachyMiniApp):
         # speech→proposal trigger when audio_in is ON. Observation/proposal
         # only — no motion surface is touched.
         audio_producer, audio_trigger, audio_mic_source, audio_failure = _start_audio_wave(
-            phase1_cfg, features, reachy_mini
+            phase1_cfg,
+            features,
+            reachy_mini,
+            media_acquired=getattr(self, "_phase1_media_acquired", False),
+            base_url=getattr(self, "_phase1_base_url", None),
         )
         pipeline = register_phase1_routes(
             self.settings_app,
@@ -538,6 +597,14 @@ class ReachyMiniApp(ReachyMiniApp):
         # Stop the phase1 watcher on shutdown; the tick itself is unchanged.
         if pipeline is not None:
             pipeline.stop()
+        # Close the mic recovery supervisor (bounded join; daemon thread).
+        _recovery = (
+            getattr(audio_producer, "_recovery_supervisor", None)
+            if audio_producer is not None
+            else None
+        )
+        if _recovery is not None:
+            _recovery.close()
 
 
 def _configure_app_logging() -> None:
@@ -599,6 +666,11 @@ if __name__ == "__main__":
                 print(f"phase1 session aborted: {exc}")
                 sys.exit(1)
             app.media_backend = flow.media_backend
+            # Wave 2: record the acquired-ledger and flow base_url so the audio
+            # wave's recovery supervisor releases/re-acquires daemon media only
+            # when this session owns it (media-half only).
+            app._phase1_media_acquired = flow.acquired
+            app._phase1_base_url = base_url
             try:
                 app.wrapped_run(host=host, port=port)
             finally:
