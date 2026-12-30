@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from typing import Mapping
 
 # The known features, in status-route order.
-KNOWN_FEATURES = ("vision", "lora_adapters", "demo_motion", "torque_hold")
+KNOWN_FEATURES = ("vision", "lora_adapters", "demo_motion", "torque_hold", "audio_in")
 
 # One env var per feature; values "on"/"off" (case-insensitive), UNSET -> off.
 FEATURE_ENV_VARS = {
@@ -40,6 +40,7 @@ FEATURE_ENV_VARS = {
     "lora_adapters": "PHASE1_FEATURE_LORA_ADAPTERS",
     "demo_motion": "PHASE1_FEATURE_DEMO_MOTION",
     "torque_hold": "PHASE1_FEATURE_TORQUE_HOLD",
+    "audio_in": "PHASE1_FEATURE_AUDIO_IN",
 }
 
 # Backing env vars: a feature turned on without its backing is a named error.
@@ -64,9 +65,10 @@ class Features:
     lora_adapters: bool
     demo_motion: bool
     # Default-off + backward-compatible: existing Features(vision=, lora_
-    # adapters=, demo_motion=) constructions keep working (torque_hold
-    # defaults False). resolve_features always passes it explicitly.
+    # adapters=, demo_motion=) constructions keep working (torque_hold and
+    # audio_in default False). resolve_features always passes them explicitly.
     torque_hold: bool = False
+    audio_in: bool = False
 
     def state(self) -> dict[str, str]:
         """Status-route shape: {"vision": "off", "lora_adapters": "off",

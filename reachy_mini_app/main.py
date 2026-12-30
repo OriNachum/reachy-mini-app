@@ -11,7 +11,10 @@ from reachy_mini import ReachyMini, ReachyMiniApp
 from reachy_mini.utils import create_head_pose
 
 from reachy_mini_app.media_override import install_media_override
-from reachy_mini_app.phase1.config import resolve as resolve_phase1_config
+from reachy_mini_app.phase1.config import (
+    DEFAULT_AUDIO_SAMPLE_HZ,
+    resolve as resolve_phase1_config,
+)
 from reachy_mini_app.phase1.features import (
     DEMO_ANTENNA_CAP_DEG,
     DEMO_YAW_CAP_DEG,
@@ -26,6 +29,15 @@ from reachy_mini_app.phase1.session import (
     SessionFlowError,
     parse_host_pin,
 )
+from reachy_mini_app.phase1.speech.mic_capture import (
+    MicCaptureProducer,
+    REALTIME_INPUT_SAMPLE_RATE,
+    SdkMicSource,
+)
+from reachy_mini_app.phase1.speech.mic_source import resolve_mic_source
+from reachy_mini_app.phase1.speech.realtime_client import RealtimeClient
+from reachy_mini_app.phase1.speech.speech_trigger import SpeechTrigger
+from reachy_mini_app.phase1.spool.proposer import GatewayProposer
 from reachy_mini_app.phase1.vision import (
     DEFAULT_SAMPLE_HZ,
     SdkFrameSource,
@@ -42,9 +54,21 @@ SCAFFOLD_ANTENNA_AMPLITUDE_DEG = 25.0
 
 
 def register_phase1_routes(
-    settings_app, cfg, pipeline_factory=None, features=None, vision_snapshot=None
+    settings_app,
+    cfg,
+    pipeline_factory=None,
+    features=None,
+    vision_snapshot=None,
+    audio_snapshot=None,
 ):
     """Wire the phase1 spool pipeline onto the settings app (B5).
+
+    ``audio_snapshot`` is an optional callable ``() -> dict | None`` that
+    returns the audio status block (built from the started producer/trigger,
+    or a disabled block when audio_in is off). When provided, GET /phase1/status
+    also carries an "audio" block
+    ``{enabled, mic_source, sample_hz, last_outcome, last_failure?, proposals_written}``
+    — values only, no key, no IP-bearing URLs.
 
     If cfg.spool_dir is set: build a SpoolPipeline, start its watcher
     thread (the 20 ms control tick stays socket-free), and register
@@ -82,6 +106,10 @@ def register_phase1_routes(
         block = vision_snapshot() if vision_snapshot is not None else None
         return block if block is not None else _disabled_vision_block()
 
+    def audio_block() -> dict | None:
+        block = audio_snapshot() if audio_snapshot is not None else None
+        return block if block is not None else _disabled_audio_block()
+
     if cfg.spool_dir:
         pipeline = factory(cfg)
         pipeline.start()
@@ -95,6 +123,7 @@ def register_phase1_routes(
                 **pipeline.state(),
                 "features": features.state(),
                 "vision": vision_block(),
+                "audio": audio_block(),
                 "hat": _hat_block(cfg),
             }
 
@@ -114,6 +143,7 @@ def register_phase1_routes(
             "phase1": "not configured",
             "features": features.state(),
             "vision": vision_block(),
+            "audio": audio_block(),
             "hat": _hat_block(cfg),
         }
 
@@ -135,6 +165,91 @@ def _disabled_vision_block() -> dict[str, Any]:
         "last_text": None,
         "observations_count": 0,
     }
+
+
+def _disabled_audio_block() -> dict[str, Any]:
+    """Audio status block when the feature is off / not started."""
+    return {
+        "enabled": False,
+        "mic_source": "none",
+        "sample_hz": DEFAULT_AUDIO_SAMPLE_HZ,
+        "last_outcome": None,
+        "last_failure": None,
+        "proposals_written": 0,
+    }
+
+
+def _realtime_event_source(phase1_cfg):
+    """Build a production event source reading from the gateway realtime client.
+
+    Connects lazily on the first tick and degrades gracefully (returns None)
+    when no realtime URL is configured or the connection fails — no crash,
+    no retry storm (one connect attempt, then silence).
+    """
+    if phase1_cfg.realtime_url is None:
+        return lambda: None
+    state: dict = {}
+
+    def _event() -> Any | None:
+        try:
+            client = state.get("ws")
+            if client is None:
+                client = RealtimeClient(phase1_cfg)
+                client.connect()
+                state["ws"] = client
+            return client.recv_event(timeout=0.2)
+        except Exception:
+            try:
+                if state.get("ws") is not None:
+                    state["ws"].close()
+            except Exception:
+                pass
+            state["ws"] = None
+            return None
+
+    return _event
+
+
+def _start_audio_wave(phase1_cfg, features, reachy_mini):
+    """Start the mic-capture producer + speech trigger when audio_in is ON.
+
+    Observation/proposal-only: no motion surface. Returns (producer, trigger,
+    mic_source, failure). When audio_in is ON but no usable mic source exists
+    (mic source "none" or "local", unknown mode, or sdk mode without an owned
+    media backend), surfaces the named failure audio_unsupported and starts
+    nothing.
+    """
+    if not features.audio_in:
+        return None, None, "none", None
+    try:
+        mode = resolve_mic_source(phase1_cfg)
+    except ValueError:
+        return None, None, "none", "audio_unsupported"
+    media = getattr(reachy_mini, "media", None)
+    get_audio_sample = getattr(media, "get_audio_sample", None) if media is not None else None
+    get_input_rate = (
+        getattr(media, "get_input_audio_samplerate", None) if media is not None else None
+    )
+    if mode == "sdk":
+        # SdkMicSource with an absent backend surfaces mic_source_unavailable
+        # on every tick (the named-unavailable source) and never crashes.
+        source = SdkMicSource(get_audio_sample, get_input_rate)
+    else:
+        # "none" (mute) or "local" (not wired in this wave): not usable here.
+        return None, None, mode, "audio_unsupported"
+    producer = MicCaptureProducer(
+        mic_source=source,
+        sample_hz=phase1_cfg.audio_sample_hz,
+        input_sample_rate=REALTIME_INPUT_SAMPLE_RATE,
+    )
+    producer.start()
+    proposer = GatewayProposer(phase1_cfg)
+    trigger = SpeechTrigger(
+        event_source=_realtime_event_source(phase1_cfg),
+        proposer=proposer,
+    )
+    trigger.start()
+    return producer, trigger, mode, None
 
 
 def _hat_block(cfg) -> dict[str, Any]:
@@ -203,6 +318,38 @@ def _vision_block(worker: VisionWorker | None) -> dict[str, Any]:
     }
 
 
+def _audio_block(
+    producer: MicCaptureProducer | None,
+    trigger: SpeechTrigger | None,
+    mic_source: str,
+    failure: str | None,
+) -> dict[str, Any]:
+    """Build the /phase1/status "audio" block from the producer/trigger.
+
+    Values only: no key, no IP-bearing URLs. When audio_in is off or not
+    usable, returns the disabled block (with the named failure, if any).
+    """
+    if producer is None:
+        return {
+            "enabled": False,
+            "mic_source": mic_source,
+            "sample_hz": DEFAULT_AUDIO_SAMPLE_HZ,
+            "last_outcome": None,
+            "last_failure": failure,
+            "proposals_written": 0,
+        }
+    snap = producer.snapshot()
+    trig = trigger.snapshot() if trigger is not None else {}
+    return {
+        "enabled": True,
+        "mic_source": mic_source,
+        "sample_hz": snap.get("sample_hz", DEFAULT_AUDIO_SAMPLE_HZ),
+        "last_outcome": snap.get("last_outcome"),
+        "last_failure": snap.get("last_failure") or trig.get("last_failure") or failure,
+        "proposals_written": trig.get("proposals_written", 0),
+    }
+
+
 class ReachyMiniApp(ReachyMiniApp):
     # Optional: URL to a custom configuration page for the app.
     # Keep the host 0.0.0.0: with localhost the page only opens on the robot itself.
@@ -246,11 +393,20 @@ class ReachyMiniApp(ReachyMiniApp):
         # observation worker when vision is ON with a backend set, and surface
         # its status block on GET /phase1/status. No motion surface is touched.
         vision_worker = _start_vision_worker(phase1_cfg, features, reachy_mini)
+        # Audio wave (V3, default-OFF): start the mic-capture producer and
+        # speech→proposal trigger when audio_in is ON. Observation/proposal
+        # only — no motion surface is touched.
+        audio_producer, audio_trigger, audio_mic_source, audio_failure = _start_audio_wave(
+            phase1_cfg, features, reachy_mini
+        )
         pipeline = register_phase1_routes(
             self.settings_app,
             phase1_cfg,
             features=features,
             vision_snapshot=lambda: _vision_block(vision_worker),
+            audio_snapshot=lambda: _audio_block(
+                audio_producer, audio_trigger, audio_mic_source, audio_failure
+            ),
         )
 
         # Enable motors BEFORE commanding targets: enable_motors() pins all
