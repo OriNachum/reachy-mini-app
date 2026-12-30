@@ -123,6 +123,93 @@ class SdkMicSource:
 
 
 # ---------------------------------------------------------------------------
+# Adapter: app's existing media manager -> AudioPump duck type
+# ---------------------------------------------------------------------------
+
+
+class AudioPumpMediaAdapter:
+    """Wrap the app's existing media manager so :class:`reachy.behavior.audio_pump.AudioPump`
+    can drain it continuously.
+
+    Duck type AudioPump needs: ``audio() -> float32 ndarray | None`` plus an
+    optional free ``connected`` predicate (absent => "assume live"). We expose
+    both, delegating to the app's single owned ``MediaManager`` — no second
+    :class:`reachy_mini.ReachyMini` client is constructed (the SDK is
+    single-consumer).
+
+    The real SDK liveness surface is ``MediaManager.audio``: it is ``None``
+    exactly when the audio backend is not initialized
+    (``reachy_mini.media.media_manager.MediaManager`` logs "Audio system is
+    not initialized." and returns ``None``), so ``audio is not None`` is the
+    "live" verdict. The SDK media surface has no ``connected`` attribute, so
+    we derive it from that attribute rather than inventing one.
+    """
+
+    def __init__(self, media: Any) -> None:
+        self._media = media
+
+    def audio(self) -> np.ndarray | None:
+        if self._media is None:
+            return None
+        get = getattr(self._media, "get_audio_sample", None)
+        if get is None:
+            return None
+        try:
+            return get()
+        except Exception:  # a flaky backend is "no audio", never a crash
+            LOG.warning("media.get_audio_sample raised; treating as unavailable")
+            return None
+
+    @property
+    def connected(self) -> bool:
+        if self._media is None:
+            return False
+        # Real SDK liveness surface: MediaManager.audio is None iff the audio
+        # backend is not initialized.
+        return getattr(self._media, "audio", None) is not None
+
+    def input_sample_rate(self) -> int:
+        if self._media is None:
+            return REALTIME_INPUT_SAMPLE_RATE
+        get = getattr(self._media, "get_input_audio_samplerate", None)
+        if get is None:
+            return REALTIME_INPUT_SAMPLE_RATE
+        try:
+            rate = int(get())
+        except Exception:  # flaky backend: fall back to the default
+            LOG.warning(
+                "input sample rate query failed; using default %d",
+                REALTIME_INPUT_SAMPLE_RATE,
+            )
+            return REALTIME_INPUT_SAMPLE_RATE
+        return rate if rate > 0 else REALTIME_INPUT_SAMPLE_RATE
+
+
+class PumpMicSource:
+    """A :class:`MicSource` over an :class:`AudioPump`.
+
+    The pump owns ALL audio acquisition on its background daemon thread; the
+    tick thread does zero audio I/O — ``sample()`` is a pure latch swap
+    returning ``pump.take()``. Also exposes ``input_sample_rate()`` (the
+    producer calls it for ``to_pcm16_mono_le``) and ``close()`` so the pump's
+    background thread follows the producer's stop.
+    """
+
+    def __init__(self, pump: Any, adapter: AudioPumpMediaAdapter) -> None:
+        self._pump = pump
+        self._adapter = adapter
+
+    def sample(self) -> np.ndarray | None:
+        return self._pump.take()
+
+    def input_sample_rate(self) -> int:
+        return self._adapter.input_sample_rate()
+
+    def close(self) -> None:
+        self._pump.close()
+
+
+# ---------------------------------------------------------------------------
 # Conversion: float32 capture -> PCM16 mono LE at the realtime input rate
 # ---------------------------------------------------------------------------
 
@@ -254,6 +341,14 @@ class MicCaptureProducer:
         with self._active_lock:
             if MicCaptureProducer._active is self:
                 MicCaptureProducer._active = None
+        # Close the source's background pump (if any) so its drain thread
+        # follows the producer's stop rather than outliving it.
+        close = getattr(self._mic_source, "close", None)
+        if close is not None:
+            try:
+                close()
+            except Exception:  # a source close must never wedge producer stop
+                LOG.warning("mic source close raised; ignoring")
 
     # -- one iteration (unit-test seam; also drives the watcher loop) ------
 
@@ -340,9 +435,11 @@ __all__ = [
     "REALTIME_INPUT_SAMPLE_RATE",
     "SINGLE_TAKE_VIOLATED",
     "SINK_FAILURE",
+    "AudioPumpMediaAdapter",
     "MicCaptureProducer",
     "MicSource",
     "MicSourceUnavailableError",
+    "PumpMicSource",
     "SingleTakeError",
     "SdkMicSource",
     "to_pcm16_mono_le",

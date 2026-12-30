@@ -426,6 +426,18 @@ wheels = [
 ]
 
 [[package]]
+name = "events-cli"
+version = "0.10.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "paho-mqtt" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/b0/7f/41fab1475aa258823746e2da62d9822e0ad4cbaf855a5d066931d70ee11b/events_cli-0.10.0.tar.gz", hash = "sha256:835d82fc94703533d78bb156cea773f01b19f4c9d1cb3dd8bd82e22d373c1399", size = 486897, upload-time = "2026-07-24T22:04:09.697Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a6/be/91ce7df0b81579384ed51a98c15ccff0f542e226f6319ee2d0739e3bbd3a/events_cli-0.10.0-py3-none-any.whl", hash = "sha256:03aef3d5d92671b2b879a26a3f731d6b08134ade56536e2b775b6a118d6f6be3", size = 144880, upload-time = "2026-07-24T22:04:08.31Z" },
+]
+
+[[package]]
 name = "fastapi"
 version = "0.168.4"
 source = { registry = "https://pypi.org/simple" }
@@ -713,6 +725,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/01/ee/02a2c011bdab74c6fb3c75474d40b3052059d95df7e73351460c8588d963/h11-0.16.0.tar.gz", hash = "sha256:4e35b956cf45792e4caa5885e69fba00bdbc6ffafbfa020300e549b208ee5ff1", size = 101250, upload-time = "2025-04-24T03:35:25.427Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl", hash = "sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86", size = 37515, upload-time = "2025-04-24T03:35:24.344Z" },
+]
+
+[[package]]
+name = "harmonics-cli"
+version = "0.8.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/00/29/5746d9ee309ccf8ca88b9568404ccf80d2bbc713ae17478ead62b530e038/harmonics_cli-0.8.0.tar.gz", hash = "sha256:cce6ed38086bd37296c5d28ec56a81321b65c19daf92a7eb7f2b085f43e8f11a", size = 267990, upload-time = "2026-07-08T16:29:44.608Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/88/fa/1aa98836136f8096821f3599ec082f3ca55711a467895e94d8f6e7c0aef9/harmonics_cli-0.8.0-py3-none-any.whl", hash = "sha256:8ba906f45d5718c1371c1c50f1437f54886176c9d2a02f867241500c7bd0eb40", size = 94897, upload-time = "2026-07-08T16:29:43.362Z" },
 ]
 
 [[package]]
@@ -1388,6 +1409,15 @@ wheels = [
 ]
 
 [[package]]
+name = "paho-mqtt"
+version = "2.2.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/da/66/bba39edaac853235385c59e1e30600cd104b8779164c181780742d8095fc/paho_mqtt-2.2.0.tar.gz", hash = "sha256:bcf706f03f1f49e0fc3ae166dc7b67ee35463496f8bdfd7c9c36181f6ba635c9", size = 133751, upload-time = "2026-11-04T20:10:51.405Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/bf/af/fea4b0ee14cee6149f18d180430a14be0963b9a4fbc7875421a7de75f831/paho_mqtt-2.2.0-py3-none-any.whl", hash = "sha256:3243630f7c2b05f71d1de8c6f59865eb04d3a59ae8c866e92377faed6753db4d", size = 77202, upload-time = "2026-11-04T20:10:50.148Z" },
+]
+
+[[package]]
 name = "pathspec"
 version = "1.1.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1957,6 +1987,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "reachy-mini" },
+    { name = "reachy-mini-cli" },
 ]
 
 [package.dev-dependencies]
@@ -1968,7 +1999,10 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "reachy-mini", specifier = ">=1.16,<2" }]
+requires-dist = [
+    { name = "reachy-mini", specifier = ">=1.16,<2" },
+    { name = "reachy-mini-cli", directory = "/home/ori/git/reachy-mini-cli" },
+]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1976,6 +2010,40 @@ dev = [
     { name = "black" },
     { name = "flake8" },
     { name = "isort" },
+]
+
+[[package]]
+name = "reachy-mini-cli"
+version = "0.55.0"
+source = { directory = "/home/ori/git/reachy-mini-cli" }
+dependencies = [
+    { name = "events-cli" },
+    { name = "harmonics-cli" },
+    { name = "numpy" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "events-cli", specifier = ">=0.9" },
+    { name = "harmonics-cli", specifier = ">=0.8" },
+    { name = "numpy", specifier = ">=1.24" },
+    { name = "opencv-python-headless", marker = "extra == 'vision'", specifier = ">=4.9,<5" },
+    { name = "reachy-mini", marker = "extra == 'daemon'", specifier = ">=1.16.0,<1.17" },
+    { name = "reachy-mini", marker = "extra == 'sdk'", specifier = ">=1.16.0,<1.17" },
+    { name = "sounddevice", marker = "extra == 'bench'", specifier = ">=0.4,<0.6" },
+]
+provides-extras = ["daemon", "sdk", "cpu", "gpu", "vision", "bench"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "bandit", specifier = ">=1.7.5" },
+    { name = "black", specifier = ">=23.7.0" },
+    { name = "flake8", specifier = ">=6.1" },
+    { name = "isort", specifier = ">=5.12.0" },
+    { name = "pytest", specifier = ">=8.0" },
+    { name = "pytest-cov", specifier = ">=4.1" },
+    { name = "pytest-xdist", specifier = ">=3.0" },
+    { name = "teken", specifier = ">=0.8" },
 ]
 
 [[package]]
