@@ -302,6 +302,7 @@ class TestPhase1Routes(unittest.TestCase):
                 "lora_adapters": "off",
                 "demo_motion": "off",
                 "torque_hold": "off",
+                "audio_in": "off",
             },
         )
         self.assertEqual(client.post("/phase1/mute").json(), {"phase1": "not configured"})

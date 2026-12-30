@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from reachy_mini_app.phase1.config import Phase1Config
+from reachy_mini_app.phase1.config import DEFAULT_AUDIO_SAMPLE_HZ, Phase1Config
 from reachy_mini_app.phase1.features import (
     DEMO_ANTENNA_CAP_DEG,
     DEMO_YAW_CAP_DEG,
@@ -41,6 +41,7 @@ ALL_OFF = {
     "lora_adapters": "off",
     "demo_motion": "off",
     "torque_hold": "off",
+    "audio_in": "off",
 }
 
 BACKED = {
@@ -83,7 +84,10 @@ def make_hat_cfg(hat_tag):
 
 class TestKnownFeatures(unittest.TestCase):
     def test_known_features_tuple(self):
-        self.assertEqual(KNOWN_FEATURES, ("vision", "lora_adapters", "demo_motion", "torque_hold"))
+        self.assertEqual(
+            KNOWN_FEATURES,
+            ("vision", "lora_adapters", "demo_motion", "torque_hold", "audio_in"),
+        )
 
     def test_one_env_var_per_feature(self):
         self.assertEqual(
@@ -93,6 +97,7 @@ class TestKnownFeatures(unittest.TestCase):
                 "lora_adapters": "PHASE1_FEATURE_LORA_ADAPTERS",
                 "demo_motion": "PHASE1_FEATURE_DEMO_MOTION",
                 "torque_hold": "PHASE1_FEATURE_TORQUE_HOLD",
+                "audio_in": "PHASE1_FEATURE_AUDIO_IN",
             },
         )
 
@@ -128,6 +133,7 @@ class TestToggleParsing(unittest.TestCase):
         self.assertFalse(feats.lora_adapters)
         self.assertTrue(feats.demo_motion)
         self.assertFalse(feats.torque_hold)
+        self.assertFalse(feats.audio_in)
         self.assertEqual(
             feats.state(),
             {
@@ -135,6 +141,7 @@ class TestToggleParsing(unittest.TestCase):
                 "lora_adapters": "off",
                 "demo_motion": "on",
                 "torque_hold": "off",
+                "audio_in": "off",
             },
         )
 
@@ -195,6 +202,7 @@ class TestBackingRequirements(unittest.TestCase):
                 "lora_adapters": "off",
                 "demo_motion": "on",
                 "torque_hold": "off",
+                "audio_in": "off",
             },
         )
 
@@ -211,6 +219,7 @@ class TestBackingRequirements(unittest.TestCase):
                 "lora_adapters": "off",
                 "demo_motion": "off",
                 "torque_hold": "on",
+                "audio_in": "off",
             },
         )
 
@@ -327,6 +336,7 @@ class TestPhase1StatusFeatures(unittest.TestCase):
                 "lora_adapters": "off",
                 "demo_motion": "on",
                 "torque_hold": "off",
+                "audio_in": "off",
             },
         )
 
@@ -350,6 +360,14 @@ class TestPhase1StatusFeatures(unittest.TestCase):
                     "last_failure": None,
                     "last_text": None,
                     "observations_count": 0,
+                },
+                "audio": {
+                    "enabled": False,
+                    "mic_source": "none",
+                    "sample_hz": DEFAULT_AUDIO_SAMPLE_HZ,
+                    "last_outcome": None,
+                    "last_failure": None,
+                    "proposals_written": 0,
                 },
                 "hat": {"hat": "not configured"},
             },

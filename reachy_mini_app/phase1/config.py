@@ -24,6 +24,7 @@ ENV_REALTIME_URL = "REACHY_REALTIME_URL"
 ENV_REALTIME_API_KEY = "REACHY_REALTIME_API_KEY"
 ENV_APP_HOST = "REACHY_APP_HOST"
 ENV_MIC_SOURCE = "PHASE1_MIC_SOURCE"
+ENV_AUDIO_SAMPLE_HZ = "PHASE1_AUDIO_SAMPLE_HZ"
 ENV_SPOOL_DIR = "PHASE1_SPOOL_DIR"
 ENV_HAT_DIR = "PHASE1_HAT_DIR"
 ENV_HAT_TAG = "PHASE1_HAT_TAG"
@@ -32,6 +33,7 @@ ENV_VISION_BACKEND = "PHASE1_VISION_BACKEND"
 ENV_VISION_TIMEOUT = "PHASE1_VISION_TIMEOUT_S"
 
 DEFAULT_MIC_SOURCE = "none"
+DEFAULT_AUDIO_SAMPLE_HZ = 10.0
 DEFAULT_VISION_SAMPLE_HZ = 0.2
 # Nemotron-VL vision inference measured ~10.5 s end-to-end for a 720p frame
 # (2026-12-29, Thor -> gateway -> mjolnir worker); the prior 10 s client
@@ -68,6 +70,7 @@ class Phase1Config:
     mic_source: str
     spool_dir: str | None
     hat_dir: str | None
+    audio_sample_hz: float = DEFAULT_AUDIO_SAMPLE_HZ
     hat_tag: str | None = None
     vision_url: str | None = None
     vision_api_key_is_set: bool = False
@@ -89,6 +92,18 @@ def resolve(env: Mapping[str, str] | None = None) -> Phase1Config:
 
     mic = e[ENV_MIC_SOURCE] if ENV_MIC_SOURCE in e else DEFAULT_MIC_SOURCE
 
+    raw_audio_hz = e.get(ENV_AUDIO_SAMPLE_HZ)
+    try:
+        audio_sample_hz = (
+            float(raw_audio_hz) if raw_audio_hz is not None else DEFAULT_AUDIO_SAMPLE_HZ
+        )
+    except (TypeError, ValueError):
+        audio_sample_hz = DEFAULT_AUDIO_SAMPLE_HZ
+    if audio_sample_hz <= 0:
+        # A non-positive sample rate would starve the loop; treat it as
+        # mis-set and fall back to the default rather than crash the lane.
+        audio_sample_hz = DEFAULT_AUDIO_SAMPLE_HZ
+
     vision_url = e.get(ENV_VISION_BACKEND)
     vision_api_key_is_set = key_present  # bearer source = same gateway key
 
@@ -108,6 +123,7 @@ def resolve(env: Mapping[str, str] | None = None) -> Phase1Config:
         realtime_api_key_is_set=key_present,
         app_host=e.get(ENV_APP_HOST),
         mic_source=mic,
+        audio_sample_hz=audio_sample_hz,
         spool_dir=e.get(ENV_SPOOL_DIR),
         hat_dir=e.get(ENV_HAT_DIR),
         hat_tag=e.get(ENV_HAT_TAG),
