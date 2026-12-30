@@ -163,9 +163,10 @@ Tunables: `--heartbeat 60` (seconds between lease touches),
 - No motion: the runtime child owns all motor behavior (SessionFlow +
   the phase1 motion discipline); the orchestrator only manages which
   controller exists.
-- `PHASE1_SPOOL_DIR` stays unset until O1 (spool state locality) is
-  decided — the spool routes then answer "not configured", the safe
-  default.
+- `PHASE1_SPOOL_DIR` — **O1 RESOLVED (2026-12-30, §10 entry 68): Thor-local
+  spool** (`/home/thor/.local/state/reachy-spool`; sshfs rejected — a dropped
+  mount is a silent failure). Uncomment on operator go; until then the spool
+  routes answer "not configured", the safe default.
 
 ## Validation status
 

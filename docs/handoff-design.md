@@ -5,7 +5,7 @@
 
 **Status: DESIGN APPROVED (operator) — nothing installed on the robot.**
 Approvals: 2026-12-27 rev-1 recommendations (all) + rev-2 target revision;
-2026-12-28 D4 confirmed. Decisions D1–D4 settled; O1 open. Physical waves
+2026-12-28 D4 confirmed. Decisions D1–D4 settled; O1 RESOLVED 2026-12-30 (Thor-local spool; §10 entry 68). Physical waves
 (V2/V3) remain gated on operator go.
 Rev 2 date: 2026-12-27. Rev 1 (2026-12-27): CM4 unit deploy (Placement B),
 approved by operator with all recommendations (D1 git-based delivery,
@@ -157,7 +157,8 @@ pipeline.
 - **V0 — sim static (core only, zero robot):** sim daemon up
   (`reachy-mini-daemon --sim --headless`, loopback); runtime against it;
   SessionFlow gate + routes (`/phase1/status`, `/phase1/mute`) answer;
-  spool unconfigured → "not configured" (safe default until O1).
+  spool unconfigured → "not configured" (safe default until O1 — since
+  resolved, §10 entry 68).
 - **V1 — sim logic:** speech loop with stub/quiet mic; spool pipeline
   with a test proposal; bounded sim moves (MuJoCo — no physical risk)
   under the usual motion discipline.
@@ -195,11 +196,14 @@ pipeline.
   removed — not obfuscated, not suppressed. The sim lane's loopback host
   is unaffected.
 - **D1/D2/D3/O1 from rev 1:** D1 stands (core); D2 stands (deferred);
-  D3 withdrawn (no drop-in needed in this shape); O1 stands — and is now
-  sharper: the runtime's spool/hat state lives on **core**; it must not
-  become the single source of truth for anything durable. `PHASE1_SPOOL_DIR`
-  stays UNSET until O1 is decided (routes then answer "not configured" —
-  the safe default wired in V0).
+  D3 withdrawn (no drop-in needed in this shape); **O1 RESOLVED 2026-12-30
+  (§10 entry 68): Thor-local spool.** The runtime's spool is runtime/
+  observational state (dry-run-only), NOT durable agent state; the durable
+  models stay on orin. sshfs (spool-on-orin) was rejected on robustness — a
+  dropped mount is a SILENT failure the consumer would miss. `PHASE1_SPOOL_DIR`
+  = `/home/thor/.local/state/reachy-spool` on Thor (absolute path; systemd
+  EnvironmentFile does not expand `~`); `PHASE1_HAT_DIR` stays unset until a
+  hat is configured. Applying on Thor is gated on operator go.
 - Tunables: `HEARTBEAT=60 s`, `STALE_AFTER=180 s` (defaults recorded).
 
 ## 10. Out of scope
