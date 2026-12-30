@@ -129,8 +129,14 @@ Verify after install: `GST_PLUGIN_PATH=/usr/local/lib/gstreamer-1.0 gst-inspect-
   env file only; the runtime reads it by env presence and never logs it.
 - `PHASE1_MIC_SOURCE=none`, `PHASE1_FEATURE_DEMO_MOTION=off` — supervised
   posture (§6).
-- `PHASE1_SPOOL_DIR` / `PHASE1_HAT_DIR` — commented: the spool-dir decision
-  **O1 (state locality) is OPEN**; uncomment when decided.
+- `PHASE1_SPOOL_DIR` / `PHASE1_HAT_DIR` — **O1 RESOLVED (2026-12-30, §10
+  entry 68): Thor-local spool.** sshfs / spool-on-orin was rejected on
+  robustness (a dropped mount is a silent failure; the spool is
+  runtime/observational state, durable models stay on orin). On operator go,
+  uncomment with the decided value:
+  `PHASE1_SPOOL_DIR=/home/thor/.local/state/reachy-spool` (absolute path —
+  systemd EnvironmentFile does not expand `~`). `PHASE1_HAT_DIR` stays
+  commented until a hat is configured.
 
 ## 5. Pre-start gate checks (exit code IS the contract)
 
