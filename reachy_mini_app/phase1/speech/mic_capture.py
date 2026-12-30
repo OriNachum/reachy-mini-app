@@ -45,6 +45,14 @@ SINGLE_TAKE_VIOLATED = "single_take_violated"
 CONVERSION_FAILURE = "conversion_failure"
 SINK_FAILURE = "sink_failure"
 
+# Recovery (wave 2) named outcomes, surfaced on /phase1/status alongside the
+# above. A new media handle is a new episode; consumers key failure latches on
+# the generation bump that accompanies MEDIA_RECOVERED (#176 lesson).
+MEDIA_STALE_DETECTED = "media_stale_detected"
+MEDIA_DROPPED = "media_dropped"
+MEDIA_RECOVERED = "media_recovered"
+RECOVERY_FAILED = "recovery_failed"
+
 
 class MicSource(Protocol):
     """A mic source: ``sample() -> numpy float32 array | None``.
@@ -145,8 +153,13 @@ class AudioPumpMediaAdapter:
     we derive it from that attribute rather than inventing one.
     """
 
-    def __init__(self, media: Any) -> None:
+    def __init__(self, media: Any, clock: Callable[[], float] = time.monotonic) -> None:
         self._media = media
+        self._clock = clock
+        # Last non-empty read time, stamped ONLY by the AudioPump drain thread
+        # (the sole caller of media.get_audio_sample() via this adapter). Cheap
+        # record; the drain thread never does recovery work inline.
+        self._last_non_empty: float | None = None
 
     def audio(self) -> np.ndarray | None:
         if self._media is None:
@@ -155,10 +168,28 @@ class AudioPumpMediaAdapter:
         if get is None:
             return None
         try:
-            return get()
+            audio = get()
         except Exception:  # a flaky backend is "no audio", never a crash
             LOG.warning("media.get_audio_sample raised; treating as unavailable")
             return None
+        if audio is not None and getattr(audio, "size", 0) != 0:
+            # Stamped on the drain thread: last time the device produced audio.
+            self._last_non_empty = self._clock()
+        return audio
+
+    @property
+    def last_audio_t(self) -> float | None:
+        """Monotonic time of the last non-empty read, or None if none yet.
+
+        Written only on the AudioPump drain thread; read cheaply by the
+        off-thread recovery supervisor. A float store/load is atomic under the
+        GIL and the drain thread is the sole writer, so no lock is needed.
+        """
+        return self._last_non_empty
+
+    def reset_staleness(self) -> None:
+        """Clear the last-read time (called after a successful re-warm)."""
+        self._last_non_empty = None
 
     @property
     def connected(self) -> bool:
@@ -350,6 +381,24 @@ class MicCaptureProducer:
             except Exception:  # a source close must never wedge producer stop
                 LOG.warning("mic source close raised; ignoring")
 
+    def swap_source(self, new_source: MicSource) -> None:
+        """Atomically replace the mic source and close the old one (its pump).
+
+        Used by the recovery supervisor to swap onto a freshly re-warmed media
+        handle. The producer instance stays the same, so the single-take rule
+        keeps holding across the swap; the old pump is closed, not leaked.
+        """
+        with self._lock:
+            old = self._mic_source
+            self._mic_source = new_source
+        if old is not None:
+            close = getattr(old, "close", None)
+            if close is not None:
+                try:
+                    close()
+                except Exception:  # a source close must never wedge recovery
+                    LOG.warning("recovery: old mic source close raised; ignoring")
+
     # -- one iteration (unit-test seam; also drives the watcher loop) ------
 
     def _tick(self) -> None:
@@ -431,8 +480,12 @@ __all__ = [
     "DEFAULT_SAMPLE_HZ",
     "MAX_OUTCOMES",
     "MAX_SAMPLE_HZ",
+    "MEDIA_DROPPED",
+    "MEDIA_RECOVERED",
+    "MEDIA_STALE_DETECTED",
     "MIC_SOURCE_UNAVAILABLE",
     "REALTIME_INPUT_SAMPLE_RATE",
+    "RECOVERY_FAILED",
     "SINGLE_TAKE_VIOLATED",
     "SINK_FAILURE",
     "AudioPumpMediaAdapter",

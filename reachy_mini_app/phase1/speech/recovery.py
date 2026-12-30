@@ -1,0 +1,355 @@
+"""Bounded off-thread recovery for a silent/dead phase1 mic media session.
+
+Wave 2 lifecycle: detect silence (time-based, on the AudioPump drain thread) ->
+drop the media half -> re-warm via the daemon -> refresh the media handle via the
+SDK's live-client primitive -> bump a monotonic `generation` so failure latches
+re-arm. The ReachyMini *client* is never constructed, closed, or swapped:
+media-half only, mirroring HeldMediaClient's single-bit politeness rule
+(release only what we took) and SessionFlow's acquired/released discipline.
+
+Observation/proposal-only: this module imports no motion or daemon-control
+surface. It only talks to the app's owned MediaManager-like handle and the
+daemon's media HTTP endpoints (all URLs derive from the flow base_url).
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from typing import Any, Callable
+
+from reachy.behavior.audio_pump import AudioPump
+
+from reachy_mini_app.phase1.session import _default_producer_ready, _http_json
+from reachy_mini_app.phase1.speech.mic_capture import (
+    MEDIA_DROPPED,
+    MEDIA_RECOVERED,
+    MEDIA_STALE_DETECTED,
+    RECOVERY_FAILED,
+    AudioPumpMediaAdapter,
+    MicCaptureProducer,
+    PumpMicSource,
+)
+
+LOG = logging.getLogger(__name__)
+
+#: Seconds of silence before the staleness predicate fires. Covers both
+#: "went silent after a burst" and "never came up". Injectable for tests.
+DEFAULT_STALE_AFTER_S = 15.0
+#: Startup grace (seconds) before staleness is armed, so cold startup is not
+#: mistaken for a dead session. Injectable for tests.
+DEFAULT_GRACE_S = 30.0
+#: Backoff between recovery attempts (HeldMediaClient.DEFAULT_RETRY_BACKOFF).
+DEFAULT_BACKOFF_S = 5.0
+#: Bound on re-acquire retries within a single recovery attempt.
+DEFAULT_MAX_ATTEMPTS = 5
+#: Supervisor loop beat (interruptible by close()).
+DEFAULT_BEAT_S = 1.0
+
+#: Recovery states, surfaced on /phase1/status.
+IDLE = "idle"
+DETECTING = "detecting"
+DROPPING = "dropping"
+REWARMING = "re-warming"
+RECOVERED = "recovered"
+FAILED = "failed"
+
+_RECOVERY_STATES = (IDLE, DETECTING, DROPPING, REWARMING, RECOVERED, FAILED)
+_RECOVERY_OUTCOME_NAMES = (MEDIA_STALE_DETECTED, MEDIA_DROPPED, MEDIA_RECOVERED, RECOVERY_FAILED)
+
+
+def _default_media_status(base_url: str) -> dict:
+    """GET /api/media/status (READ-ONLY) — mirrors session.py's acquire gate."""
+    return _http_json(f"{base_url}/api/media/status")
+
+
+class MicRecoverySupervisor:
+    """Bounded recovery loop for the mic media half.
+
+    Threading contract (HeldMediaClient-style):
+      * The staleness flag (``adapter.last_audio_t``) is written ONLY by the
+        AudioPump drain thread — the sole caller of ``media.get_audio_sample()``
+        via the adapter. It never does recovery work inline.
+      * Recovery runs on this supervisor's off-thread thread. It stops the drain
+        thread (closes the pump) BEFORE touching the media half, so it never
+        races the pump's audio() read, and it releases daemon media only when
+        the acquired-ledger says this session took it.
+    """
+
+    def __init__(
+        self,
+        *,
+        adapter: AudioPumpMediaAdapter,
+        pump: AudioPump,
+        source: PumpMicSource,
+        producer: MicCaptureProducer,
+        reachy_mini: Any,
+        base_url: str | None,
+        media_acquired: bool,
+        media_status: Callable[[str], dict] | None = None,
+        wait_for_producer: Callable[[], bool] | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] | None = None,
+        on_outcome: Callable[[str], None] | None = None,
+        stale_after: float = DEFAULT_STALE_AFTER_S,
+        grace: float = DEFAULT_GRACE_S,
+        backoff: float = DEFAULT_BACKOFF_S,
+        max_attempts: int = DEFAULT_MAX_ATTEMPTS,
+        beat: float = DEFAULT_BEAT_S,
+        start_t: float | None = None,
+    ) -> None:
+        self._adapter = adapter
+        self._pump = pump
+        self._source = source
+        self._producer = producer
+        self._reachy = reachy_mini
+        self._base_url = base_url
+        self._media_acquired = bool(media_acquired)
+        self._media_status = media_status or _default_media_status
+        self._wait_for_producer = wait_for_producer or (lambda: True)
+        self._clock = clock
+        self._sleep = sleep or (lambda s: None)
+        self._on_outcome = on_outcome
+        self._stale_after = float(stale_after)
+        self._grace = float(grace)
+        self._backoff = float(backoff)
+        self._max_attempts = max(1, int(max_attempts))
+        self._beat = max(0.0, float(beat))
+        self._start_t = self._clock() if start_t is None else float(start_t)
+
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()
+        self._state = IDLE
+        self._generation = 0
+        self._last_outcome: str | None = None
+        self._counts = {name: 0 for name in _RECOVERY_OUTCOME_NAMES}
+        self._attempts = 0
+
+    # -- lifecycle ----------------------------------------------------------
+
+    def start(self) -> None:
+        """Spawn the bounded supervisor thread (daemon, interruptible beat)."""
+        if self._thread is not None:
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._loop, name="mic-recovery-supervisor", daemon=True
+        )
+        self._thread.start()
+
+    def close(self, timeout: float = 5.0) -> None:
+        """Bounded stop: signal the loop and join with a timeout."""
+        self._stop.set()
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout=timeout)
+            self._thread = None
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            self._stop.wait(self._beat)
+            if self._stop.is_set():
+                break
+            try:
+                self._tick()
+            except Exception:  # the supervisor must outlive any one tick
+                LOG.warning("mic recovery supervisor tick raised", exc_info=True)
+
+    # -- detection ----------------------------------------------------------
+
+    def _tick(self) -> None:
+        """One supervision check: arm after grace, act on staleness."""
+        now = self._clock()
+        producer_running = getattr(self._producer, "_thread", None) is not None
+        if not producer_running:
+            self._state = IDLE
+            return
+        if (now - self._start_t) < self._grace:
+            # Cold startup is not "stale" (wave 1 drain may take a moment).
+            self._state = IDLE
+            return
+        self._state = DETECTING
+        if self._is_stale(now):
+            self._attempt(now)
+
+    def _is_stale(self, now: float) -> bool:
+        last = self._adapter.last_audio_t
+        if last is None:
+            # Never came up: no sample has ever been read.
+            return True
+        return (now - last) > self._stale_after
+
+    # -- recovery attempt ---------------------------------------------------
+
+    def _attempt(self, now: float) -> None:
+        self._attempts += 1
+        self._state = DROPPING
+        self._record(MEDIA_STALE_DETECTED)
+
+        # Stop the drain thread (the reader) before touching the media half.
+        self._close_old_pump()
+
+        # Stop recording on the current media handle.
+        self._stop_recording()
+
+        # Release daemon media ONLY IF this session's ledger says we acquired it.
+        if self._media_acquired:
+            self._release_daemon_media()
+            self._record(MEDIA_DROPPED)
+
+        self._state = REWARMING
+        # Re-acquire via the daemon (bounded, fail-open on no-information,
+        # fail-closed on contention) and refresh the media handle.
+        if not self._reacquire_via_daemon():
+            self._state = FAILED
+            self._record(RECOVERY_FAILED)
+            return
+
+        # Wait for the daemon's reachymini media producer to register (reuse
+        # session.py's producer-readiness discipline) before rebuilding.
+        if not self._wait_for_producer():
+            self._state = FAILED
+            self._record(RECOVERY_FAILED)
+            return
+
+        # Rebuild pump+source over the freshly re-warmed handle and swap into
+        # the producer; the old pump is closed by swap_source, not leaked.
+        self._rebuild_and_swap()
+
+        # Bump generation: a new media handle is a new episode, so failure
+        # latches keyed on the previous generation re-arm.
+        self._generation += 1
+        self._adapter.reset_staleness()
+        self._state = RECOVERED
+        self._record(MEDIA_RECOVERED)
+
+    def _close_old_pump(self) -> None:
+        close = getattr(self._source, "close", None)
+        if close is not None:
+            try:
+                close()
+            except Exception:  # a source close must never wedge recovery
+                LOG.warning("recovery: old mic source close raised; ignoring")
+
+    def _stop_recording(self) -> None:
+        media = getattr(self._reachy, "media", None)
+        if media is None:
+            return
+        stop = getattr(media, "stop_recording", None)
+        if stop is not None:
+            try:
+                stop()
+            except Exception:  # teardown must never raise
+                LOG.warning("recovery: stop_recording raised; ignoring")
+
+    def _release_daemon_media(self) -> None:
+        """POST /api/media/release via the SDK, only because we acquired it."""
+        release = getattr(self._reachy, "release_media", None)
+        if release is None:
+            return
+        try:
+            release()
+        except Exception:  # teardown must never raise
+            LOG.warning("recovery: media release raised; ignoring")
+
+    def _is_contended(self) -> bool:
+        """Whether another consumer holds the daemon's media subsystem.
+
+        Fail-OPEN on absence of information (unreachable/unparseable status);
+        fail-CLOSED on the definitive negative (``released`` is false).
+        """
+        try:
+            status = self._media_status(self._base_url)
+        except Exception:
+            return False  # no information -> behave as if uncontended
+        if not isinstance(status, dict):
+            return False
+        return status.get("released") is False
+
+    def _acquire_and_refresh(self) -> bool:
+        """client.acquire_media(): re-acquire via the daemon + refresh handle.
+
+        The SDK's acquire_media() is a no-op unless ``media_released`` (set by
+        our release_media()), so this only re-creates the media manager after a
+        release we performed. Returns False when there is nothing to refresh.
+        """
+        if not getattr(self._reachy, "media_released", False):
+            return False  # we did not release it; handle not ours to refresh
+        acquire = getattr(self._reachy, "acquire_media", None)
+        if acquire is None:
+            return False
+        try:
+            acquire()
+        except Exception:
+            LOG.warning("media re-acquire raised; treating as unavailable")
+            return False
+        return True
+
+    def _reacquire_via_daemon(self) -> bool:
+        """Bounded re-acquire with fail-open/fail-closed and backoff."""
+        for _ in range(self._max_attempts):
+            if self._stop.is_set():
+                return False
+            if self._is_contended():
+                # Fail-closed: another consumer holds the subsystem; defer.
+                self._sleep(self._backoff)
+                continue
+            if self._acquire_and_refresh():
+                return True  # fail-open path succeeded; handle refreshed
+            self._sleep(self._backoff)
+        return False
+
+    def _rebuild_and_swap(self) -> None:
+        media = getattr(self._reachy, "media", None)
+        new_adapter = AudioPumpMediaAdapter(media, clock=self._clock)
+        new_pump = AudioPump(new_adapter)
+        new_pump.start()
+        new_source = PumpMicSource(new_pump, new_adapter)
+        self._producer.swap_source(new_source)
+        self._pump = new_pump
+        self._source = new_source
+        self._adapter = new_adapter
+
+    # -- outcomes / status --------------------------------------------------
+
+    def _record(self, outcome_name: str) -> None:
+        with self._lock:
+            self._last_outcome = outcome_name
+            self._counts[outcome_name] = self._counts.get(outcome_name, 0) + 1
+        if self._on_outcome is not None:
+            try:
+                self._on_outcome(outcome_name)
+            except Exception:  # an outcome callback must never crash recovery
+                LOG.warning("recovery: outcome callback raised; ignoring")
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "recovery_state": self._state,
+                "media_generation": self._generation,
+                "last_recovery_outcome": self._last_outcome,
+                "recovery_counts": dict(self._counts),
+                "attempts": self._attempts,
+            }
+
+    @property
+    def generation(self) -> int:
+        return self._generation
+
+
+__all__ = [
+    "DEFAULT_BACKOFF_S",
+    "DEFAULT_BEAT_S",
+    "DEFAULT_GRACE_S",
+    "DEFAULT_MAX_ATTEMPTS",
+    "DEFAULT_STALE_AFTER_S",
+    "FAILED",
+    "IDLE",
+    "RECOVERED",
+    "REWARMING",
+    "DETECTING",
+    "DROPPING",
+    "MicRecoverySupervisor",
+]
