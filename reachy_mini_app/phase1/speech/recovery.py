@@ -21,7 +21,7 @@ from typing import Any, Callable
 
 from reachy.behavior.audio_pump import AudioPump
 
-from reachy_mini_app.phase1.session import _default_producer_ready, _http_json
+from reachy_mini_app.phase1.session import _http_json
 from reachy_mini_app.phase1.speech.mic_capture import (
     MEDIA_DROPPED,
     MEDIA_RECOVERED,
@@ -150,6 +150,11 @@ class MicRecoverySupervisor:
         self._last_outcome: str | None = None
         self._counts = {name: 0 for name in _RECOVERY_OUTCOME_NAMES}
         self._attempts = 0
+        #: Whether this cycle performed the release (set per attempt in
+        #: _attempt). Distinguishes "we just let go" (foreign contention if
+        #: the daemon still reports held) from "already released" (our own
+        #: half-state hold, safe to retry).
+        self._just_released = False
 
     # -- lifecycle ----------------------------------------------------------
 
@@ -219,6 +224,8 @@ class MicRecoverySupervisor:
         self._last_attempt_t = now
         self._state = DROPPING
         self._record(MEDIA_STALE_DETECTED)
+        # Did WE perform the release in this cycle? Reset each attempt.
+        self._just_released = False
 
         # Stop the drain thread (the reader) before touching the media half.
         self._close_old_pump()
@@ -236,6 +243,7 @@ class MicRecoverySupervisor:
         if self._media_acquired or self._our_client_holds_media():
             self._release_daemon_media()
             self._record(MEDIA_DROPPED)
+            self._just_released = True
 
         self._state = REWARMING
         # Re-acquire via the daemon (bounded, fail-open on no-information,
@@ -338,13 +346,24 @@ class MicRecoverySupervisor:
         try:
             release()
         except Exception:  # teardown must never raise
-            LOG.warning("recovery: media release raised; ignoring")
+            LOG.warning("recovery: media release raised; ignoring", exc_info=True)
 
     def _is_contended(self) -> bool:
         """Whether another consumer holds the daemon's media subsystem.
 
         Fail-OPEN on absence of information (unreachable/unparseable status);
-        fail-CLOSED on the definitive negative (``released`` is false).
+        fail-CLOSED on the definitive negative (``released`` is false) --
+        UNLESS that negative is our own half-state hold.
+
+        Single-consumer rationale: the app is the only media consumer by
+        construction, so the combination "daemon reports ``released:false``
+        (it holds/re-acquired the media) AND our client still flags
+        ``media_released`` True with a live handle" means WE hold the daemon's
+        media -- e.g. a failed re-acquire left the daemon re-acquired while
+        our client's release flag stayed stuck. That is not foreign
+        contention, and the re-acquire retry must be allowed to run. A
+        foreign consumer, by contrast, would leave our client without a live
+        hold (media None or media_released False), and we fail-closed there.
         """
         try:
             status = self._media_status(self._base_url)
@@ -352,7 +371,21 @@ class MicRecoverySupervisor:
             return False  # no information -> behave as if uncontended
         if not isinstance(status, dict):
             return False
-        return status.get("released") is False
+        if status.get("released") is not False:
+            return False  # daemon released it (or unknown) -> not contended
+        # Daemon holds the media (released:false). Is it our own half-state
+        # hold, or a foreign consumer's?
+        media = getattr(self._reachy, "media", None)
+        our_half_state = (
+            media is not None
+            and getattr(self._reachy, "media_released", False) is True
+            and not self._just_released  # we did not just let go; the flag was
+            # already stuck from a failed re-acquire => our own hold
+        )
+        if our_half_state:
+            return False  # our own hold -> not contended, let the retry run
+        return True  # we just released and it's still held (foreign), or a
+        # foreign consumer holds it -> fail-closed
 
     def _acquire_and_refresh(self) -> bool:
         """client.acquire_media(): re-acquire via the daemon + refresh handle.
@@ -360,6 +393,13 @@ class MicRecoverySupervisor:
         The SDK's acquire_media() is a no-op unless ``media_released`` (set by
         our release_media()), so this only re-creates the media manager after a
         release we performed. Returns False when there is nothing to refresh.
+
+        The SDK's acquire_media() can return normally WITHOUT completing the
+        rebuild (``if not self.client.acquire_media(): return`` leaves
+        ``_media_released`` True when the daemon reports a failed acquire), so
+        a non-raise is not enough: we verify the rebuild actually completed by
+        checking ``media_released`` is False afterwards, and return False on a
+        false success.
         """
         if not getattr(self._reachy, "media_released", False):
             return False  # we did not release it; handle not ours to refresh
@@ -369,7 +409,12 @@ class MicRecoverySupervisor:
         try:
             acquire()
         except Exception:
-            LOG.warning("media re-acquire raised; treating as unavailable")
+            LOG.warning("media re-acquire raised; treating as unavailable", exc_info=True)
+            return False
+        if getattr(self._reachy, "media_released", False):
+            # SDK returned without completing the rebuild: false success, dead
+            # manager. Do not report success.
+            LOG.warning("media re-acquire did not complete rebuild; treating as unavailable")
             return False
         return True
 
