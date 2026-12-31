@@ -211,6 +211,7 @@ def _make_supervisor(
     clock_t=0.0,
     stale_after=STALE_AFTER,
     grace=GRACE,
+    reachy_mini=None,
     backoff=BACKOFF,
     max_attempts=3,
     beat=0.05,
@@ -227,7 +228,7 @@ def _make_supervisor(
     pump = FakePump()
     source = FakeSource(pump, adapter)
     producer = FakeProducer()
-    reachy = _reachy()
+    reachy = reachy_mini if reachy_mini is not None else _reachy()
     sleeps = []
     outcomes = []
 
@@ -361,10 +362,12 @@ class TestRecoveryAttempt(unittest.TestCase):
         self.assertNotIn(RECOVERY_FAILED, self.sup._outcomes)
 
     def test_no_release_when_not_acquired(self):
+        # Not acquired AND our client does not hold the media (media None) ->
+        # never release; cannot refresh a handle we never released -> FAILED.
         sup = _make_supervisor(media_acquired=False, clock_t=40.0, grace=1.0)
+        sup._reachy.media = None
         sup._attempt(sup._clock())
         self.assertFalse(sup._reachy.release_media_called)
-        # Cannot refresh a handle we never released: no successful re-warm.
         self.assertIn(RECOVERY_FAILED, sup._outcomes)
         self.assertEqual(sup.generation, 0)
         self.assertEqual(sup._state, FAILED)
@@ -438,6 +441,143 @@ class TestRecoveryAttempt(unittest.TestCase):
         self.assertEqual(sup._state, FAILED)
         self.assertIn(RECOVERY_FAILED, sup._outcomes)
         self.assertEqual(sup.generation, 0)
+
+    def test_client_hold_release_then_reacquire_production_combination(self):
+        # GIVEN: ledger False + our client holds media (media not None,
+        # media_released False) + daemon reports released False. This is the
+        # construct_direct live state: the daemon's released:false reflects
+        # OUR OWN client's hold (single-consumer model), so the client-hold
+        # gate must release, then the existing re-acquire loop completes
+        # naturally (post-release the daemon flips to released:true).
+        released = [False]
+
+        def media_status(url):
+            return {"available": True, "released": released[0], "no_media": False}
+
+        sup = _make_supervisor(
+            media_acquired=False,
+            clock_t=40.0,
+            grace=1.0,
+            media_status=media_status,
+            max_attempts=3,
+        )
+        reachy = sup._reachy
+        self.assertIsNotNone(reachy.media)
+        self.assertFalse(reachy.media_released)
+
+        # Post-release the daemon flips to released:true (last consumer let go).
+        orig_release = reachy.release_media
+
+        def release_and_flip():
+            orig_release()
+            released[0] = True
+
+        reachy.release_media = release_and_flip
+        sup._attempt(sup._clock())
+
+        self.assertTrue(reachy.release_media_called)
+        self.assertTrue(reachy.acquire_media_called)
+        self.assertEqual(sup.generation, 1)
+        self.assertEqual(sup._state, RECOVERED)
+        self.assertIn(MEDIA_RECOVERED, sup._outcomes)
+        self.assertNotIn(RECOVERY_FAILED, sup._outcomes)
+
+    def test_foreign_contention_never_releases(self):
+        # client NOT holding (media None) + daemon released False (a foreign
+        # consumer holds the subsystem) -> never release, fail-closed/defer,
+        # named FAILED.
+        sup = _make_supervisor(
+            media_acquired=False,
+            clock_t=40.0,
+            grace=1.0,
+            media_status=lambda url: {"available": True, "released": False, "no_media": False},
+            max_attempts=2,
+        )
+        sup._reachy.media = None
+        sup._attempt(sup._clock())
+        self.assertFalse(sup._reachy.release_media_called)
+        self.assertFalse(sup._reachy.acquire_media_called)
+        self.assertEqual(sup.generation, 0)
+        self.assertEqual(sup._state, FAILED)
+        self.assertIn(RECOVERY_FAILED, sup._outcomes)
+
+    def test_client_absent_never_releases_no_crash(self):
+        # Client absent (no media handle, no release_media): never release,
+        # no crash, degrade to named FAILED.
+        absent = SimpleNamespace(host="x", port=1)
+        sup = _make_supervisor(
+            media_acquired=False,
+            clock_t=40.0,
+            grace=1.0,
+            reachy_mini=absent,
+            max_attempts=1,
+            media_status=lambda url: {"available": True, "released": False, "no_media": False},
+        )
+        try:
+            sup._attempt(sup._clock())
+        except Exception:  # no crash allowed with an absent client
+            self.fail("_attempt raised with an absent client")
+        self.assertEqual(sup.generation, 0)
+        self.assertEqual(sup._state, FAILED)
+        self.assertIn(RECOVERY_FAILED, sup._outcomes)
+
+    def test_cooldown_escalates_and_resets_on_audio(self):
+        # The re-warm runs (release + acquire) but the pipeline never restores
+        # audio (producer not ready): consecutive no-audio cycles. The wait
+        # BETWEEN cycles escalates (base, then base*2, ... capped), and resets
+        # when a non-empty read arrives. Time is driven by the injected clock.
+        produce = [False]
+
+        def wait_for_producer():
+            return produce[0]
+
+        sup = _make_supervisor(
+            media_acquired=True,
+            clock_t=40.0,
+            grace=1.0,
+            backoff=0.0,
+            max_attempts=1,
+            wait_for_producer=wait_for_producer,
+        )
+        sup._cooldown_base = 1.0
+        sup._cooldown_max = 60.0
+
+        # Cycle 1: release + acquire happen, producer never ready -> FAILED,
+        # cooldown_cycles=1, cooldown = base = 1.0s, last_attempt_t=40.0.
+        sup._attempt(40.0)
+        self.assertEqual(sup._state, FAILED)
+        self.assertEqual(sup._cooldown_cycles, 1)
+        self.assertEqual(sup._cooldown_seconds(), 1.0)
+        self.assertEqual(sup._last_attempt_t, 40.0)
+        self.assertEqual(sup._sleeps, [])
+
+        # Within the cooldown window (clock still 40.0, elapsed 0), a stale
+        # tick defers (records the base cooldown once) and does NOT re-attempt.
+        sup._tick()
+        self.assertEqual(sup._attempts, 1)
+        self.assertEqual(sup._sleeps, [1.0])
+
+        # Cooldown elapsed: advance clock to 41.0 (elapsed 1.0 = base). Cycle 2
+        # runs, fails again, cooldown_cycles=2, cooldown = base*2 = 2.0s.
+        sup._clock.t = 41.0
+        sup._tick()
+        self.assertEqual(sup._attempts, 2)
+        self.assertEqual(sup._cooldown_cycles, 2)
+        self.assertEqual(sup._cooldown_seconds(), 2.0)
+        self.assertEqual(sup._last_attempt_t, 41.0)
+
+        # Still inside the 2.0s escalated window (clock 41.0, elapsed 0): the
+        # next stale tick defers and records the escalated cooldown, no new attempt.
+        sup._tick()
+        self.assertEqual(sup._attempts, 2)
+        self.assertEqual(sup._sleeps, [1.0, 2.0])
+
+        # Audio arrives (non-empty read stamped at t=50) -> cooldown resets to 0.
+        sup._adapter.last_audio_t = 50.0
+        sup._clock.t = 50.0
+        sup._tick()
+        self.assertEqual(sup._cooldown_cycles, 0)
+        self.assertEqual(sup._cooldown_seconds(), 0.0)
 
 
 class TestSupervisorLifecycle(unittest.TestCase):
