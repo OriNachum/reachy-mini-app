@@ -5,7 +5,7 @@ Consumes realtime server events from an injectable event source (speech
 started/stopped, transcription.completed). On a
 ``conversation.item.input_audio_transcription.completed`` trigger event it
 builds ``state`` (the transcript + a bounded context string) and
-``questions`` (a bounded default list; hat-driven questions are a later
+``questions`` (a bounded default dict; hat-driven questions are a later
 refinement — kept minimal and documented here), then calls
 ``proposer.request_decision(state, questions)`` and, on success,
 ``proposer.write_proposal(decision)``.
@@ -31,15 +31,20 @@ from reachy_mini_app.phase1.spool.proposer import ProposerDropError
 
 LOG = logging.getLogger(__name__)
 
-# Bounded default question list (hat-driven questions are a later refinement;
-# keep it minimal and documented here).
-DEFAULT_QUESTIONS: list[dict[str, Any]] = [
-    {
-        "q": "should the robot acknowledge the user's utterance?",
+# Bounded default question dict (hat-driven questions are a later refinement;
+# keep it minimal and documented here). Shape per lobes-cli/docs/decider.md:
+# a dict keyed by question name; each question carries type ("choice"|"noul"),
+# instructions (str) and, for choice, a criteria dict of option -> description.
+DEFAULT_QUESTIONS: dict[str, Any] = {
+    "acknowledge": {
         "type": "choice",
-        "options": ["yes", "no"],
+        "instructions": "should the robot acknowledge the user's utterance?",
+        "criteria": {
+            "yes": "the utterance is addressed to the robot or clearly warrants a response",
+            "no": "background noise, not addressed to the robot, or does not warrant a response",
+        },
     }
-]
+}
 
 MAX_CONTEXT = 200
 MAX_OUTCOMES = 50
@@ -65,7 +70,7 @@ class Proposer(Protocol):
     """The decider proposer seam: request_decision + write_proposal."""
 
     def request_decision(
-        self, state: str, questions: list[dict[str, Any]]
+        self, state: str, questions: dict[str, Any]
     ) -> dict[str, Any]:  # pragma: no cover - protocol
         ...
 
@@ -137,7 +142,7 @@ class SpeechTrigger:
             self._record(EMPTY_TRANSCRIPT, None, None)
             return
         state = text[:MAX_CONTEXT]
-        questions = list(DEFAULT_QUESTIONS)
+        questions = dict(DEFAULT_QUESTIONS)
         try:
             decision = self._proposer.request_decision(state, questions)
         except ProposerDropError as exc:  # named drop: bounded attempts exhausted inside
