@@ -46,6 +46,11 @@ DEFAULT_BACKOFF_S = 5.0
 DEFAULT_MAX_ATTEMPTS = 5
 #: Supervisor loop beat (interruptible by close()).
 DEFAULT_BEAT_S = 1.0
+#: Inter-cycle cooldown: base wait (seconds) after a re-warm cycle that did
+#: not restore audio, doubled per consecutive failed cycle, capped.
+#: Base ~30 s, cap ~5 min. Injectable for tests.
+DEFAULT_COOLDOWN_BASE_S = 30.0
+DEFAULT_COOLDOWN_MAX_S = 300.0
 
 #: Recovery states, surfaced on /phase1/status.
 IDLE = "idle"
@@ -73,8 +78,12 @@ class MicRecoverySupervisor:
         via the adapter. It never does recovery work inline.
       * Recovery runs on this supervisor's off-thread thread. It stops the drain
         thread (closes the pump) BEFORE touching the media half, so it never
-        races the pump's audio() read, and it releases daemon media only when
-        the acquired-ledger says this session took it.
+        races the pump's audio() read, and it releases daemon media when the
+        acquired-ledger says this session took it OR when our own client holds
+        the media (construct_direct single-consumer hold) -- never when the
+        client is absent. An escalating inter-cycle cooldown (see
+        _cooldown_seconds) gates the wait BETWEEN re-warm cycles that did not
+        restore audio, reset when a non-empty read arrives.
     """
 
     def __init__(
@@ -97,6 +106,8 @@ class MicRecoverySupervisor:
         backoff: float = DEFAULT_BACKOFF_S,
         max_attempts: int = DEFAULT_MAX_ATTEMPTS,
         beat: float = DEFAULT_BEAT_S,
+        cooldown_base: float = DEFAULT_COOLDOWN_BASE_S,
+        cooldown_max: float = DEFAULT_COOLDOWN_MAX_S,
         start_t: float | None = None,
     ) -> None:
         self._adapter = adapter
@@ -116,6 +127,19 @@ class MicRecoverySupervisor:
         self._backoff = float(backoff)
         self._max_attempts = max(1, int(max_attempts))
         self._beat = max(0.0, float(beat))
+        self._cooldown_base = float(cooldown_base)
+        self._cooldown_max = float(cooldown_max)
+        #: Consecutive re-warm cycles that did NOT restore audio; drives the
+        #: escalating inter-cycle cooldown. Reset when audio arrives.
+        self._cooldown_cycles = 0
+        #: Monotonic time the last recovery attempt started (for cooldown math).
+        self._last_attempt_t: float | None = None
+        #: Last adapter.last_audio_t we observed, to detect a fresh non-empty
+        #: read (audio arrived) and reset the cooldown escalation.
+        self._last_seen_audio_t: float | None = None
+        #: The monotonic time the current cooldown window expires (so we only
+        #: record the cooldown sleep once per window).
+        self._cooldown_until: float | None = None
         self._start_t = self._clock() if start_t is None else float(start_t)
 
         self._stop = threading.Event()
@@ -170,9 +194,16 @@ class MicRecoverySupervisor:
             # Cold startup is not "stale" (wave 1 drain may take a moment).
             self._state = IDLE
             return
+        # A non-empty read (audio actually arriving, stamped by the adapter on
+        # the drain thread) resets the cooldown escalation so a recovered
+        # pipeline is not penalized for staleness that follows a true recovery.
+        last = self._adapter.last_audio_t
+        if last is not None and last != self._last_seen_audio_t:
+            self._cooldown_cycles = 0
+            self._last_seen_audio_t = last
         self._state = DETECTING
         if self._is_stale(now):
-            self._attempt(now)
+            self._attempt_if_stale(now)
 
     def _is_stale(self, now: float) -> bool:
         last = self._adapter.last_audio_t
@@ -185,6 +216,7 @@ class MicRecoverySupervisor:
 
     def _attempt(self, now: float) -> None:
         self._attempts += 1
+        self._last_attempt_t = now
         self._state = DROPPING
         self._record(MEDIA_STALE_DETECTED)
 
@@ -194,8 +226,14 @@ class MicRecoverySupervisor:
         # Stop recording on the current media handle.
         self._stop_recording()
 
-        # Release daemon media ONLY IF this session's ledger says we acquired it.
-        if self._media_acquired:
+        # Release daemon media iff this session owns it: either the acquired
+        # ledger says we took it (wave 2 acquire path), or our own client holds
+        # the media (construct_direct: the daemon's released:false reflects OUR
+        # hold in the single-consumer model). The client-hold check is what
+        # distinguishes our hold from a FOREIGN consumer's subsystem, which we
+        # must never release. Never release when the client is absent/closed
+        # (media None) -- degrade to the named FAILED path as today.
+        if self._media_acquired or self._our_client_holds_media():
             self._release_daemon_media()
             self._record(MEDIA_DROPPED)
 
@@ -203,6 +241,7 @@ class MicRecoverySupervisor:
         # Re-acquire via the daemon (bounded, fail-open on no-information,
         # fail-closed on contention) and refresh the media handle.
         if not self._reacquire_via_daemon():
+            self._cooldown_cycles += 1  # this cycle did not restore audio
             self._state = FAILED
             self._record(RECOVERY_FAILED)
             return
@@ -210,6 +249,7 @@ class MicRecoverySupervisor:
         # Wait for the daemon's reachymini media producer to register (reuse
         # session.py's producer-readiness discipline) before rebuilding.
         if not self._wait_for_producer():
+            self._cooldown_cycles += 1  # this cycle did not restore audio
             self._state = FAILED
             self._record(RECOVERY_FAILED)
             return
@@ -222,8 +262,54 @@ class MicRecoverySupervisor:
         # latches keyed on the previous generation re-arm.
         self._generation += 1
         self._adapter.reset_staleness()
+        self._cooldown_cycles = 0  # audio is back: reset the cooldown escalation
         self._state = RECOVERED
         self._record(MEDIA_RECOVERED)
+
+    def _our_client_holds_media(self) -> bool:
+        """True when our own client holds the media subsystem.
+
+        Single-consumer model: the app is the sole media consumer by
+        construction, so ``media is not None`` and ``media_released is False``
+        means WE hold the daemon's media (e.g. construct_direct, where the
+        daemon auto-brought media up at boot and our client is holding it).
+        That is distinct from a FOREIGN consumer holding it, in which case our
+        client would be throttled at construction and we must not release it.
+        Returns False when the client is absent/closed (``media None``) -- we
+        never release a handle we do not hold.
+        """
+        media = getattr(self._reachy, "media", None)
+        if media is None:
+            return False
+        return not getattr(self._reachy, "media_released", False)
+
+    def _cooldown_seconds(self) -> float:
+        """Inter-cycle cooldown: base doubled per consecutive no-audio cycle,
+        capped at the max. Zero when no consecutive failed cycle."""
+        if self._cooldown_cycles <= 0:
+            return 0.0
+        return min(self._cooldown_base * (2.0 ** (self._cooldown_cycles - 1)), self._cooldown_max)
+
+    def _attempt_if_stale(self, now: float) -> None:
+        """Run one recovery attempt if the inter-cycle cooldown has elapsed.
+
+        The cooldown is the wait BETWEEN cycles: after a re-warm cycle that did
+        not restore audio, the next attempt is deferred until the escalated
+        cooldown (base * 2^(cycles-1), capped) has passed. In production the
+        sleep is a no-op, so the deferral is clock-driven; in tests the sleep
+        records the cooldown so it can be asserted.
+        """
+        cooldown = self._cooldown_seconds()
+        if cooldown > 0 and self._last_attempt_t is not None:
+            elapsed = now - self._last_attempt_t
+            if elapsed < cooldown:
+                # Still cooling down: defer this beat, wait the cooldown once.
+                if self._cooldown_until is None or now >= self._cooldown_until:
+                    self._sleep(cooldown)
+                    self._cooldown_until = now + cooldown
+                return
+        self._cooldown_until = None
+        self._attempt(now)
 
     def _close_old_pump(self) -> None:
         close = getattr(self._source, "close", None)
@@ -332,6 +418,8 @@ class MicRecoverySupervisor:
                 "last_recovery_outcome": self._last_outcome,
                 "recovery_counts": dict(self._counts),
                 "attempts": self._attempts,
+                "recovery_cooldown_cycles": self._cooldown_cycles,
+                "recovery_cooldown_s": self._cooldown_seconds(),
             }
 
     @property

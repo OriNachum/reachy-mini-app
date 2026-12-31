@@ -448,12 +448,14 @@ def _audio_block(
         block["media_generation"] = ss["media_generation"]
         block["recovery_state"] = ss["recovery_state"]
         block["last_recovery_outcome"] = ss["last_recovery_outcome"]
+        block["recovery_cooldown_s"] = ss["recovery_cooldown_s"]
     else:
         # No recovery supervisor (audio on but not recovered): neutral defaults
         # keep the status block's shape stable.
         block["media_generation"] = 0
         block["recovery_state"] = IDLE
         block["last_recovery_outcome"] = None
+        block["recovery_cooldown_s"] = 0.0
     return block
 
 
