@@ -367,6 +367,8 @@ class TestPhase1StatusFeatures(unittest.TestCase):
                     "sample_hz": DEFAULT_AUDIO_SAMPLE_HZ,
                     "last_outcome": None,
                     "last_failure": None,
+                    "last_failure_detail": None,
+                    "last_audio_peak": 0.0,
                     "proposals_written": 0,
                 },
                 "hat": {"hat": "not configured"},

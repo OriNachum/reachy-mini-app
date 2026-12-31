@@ -25,6 +25,7 @@ the producer degrades gracefully with the named failure
 from __future__ import annotations
 
 import logging
+import math
 import os
 import threading
 import time
@@ -316,6 +317,12 @@ class MicCaptureProducer:
         self._last_outcome: str | None = None
         self._last_failure: str | None = None
         self._last_pcm: bytes | None = None
+        # Most recent sink/conversion exception detail (type + message).
+        # Cleared on a successful tick so a stale detail never misleads.
+        self._last_failure_detail: str | None = None
+        # Peak amplitude (max abs normalized sample, 0.0-1.0) of the most
+        # recent chunk with audio; 0.0 when no audio was captured.
+        self._last_audio_peak: float = 0.0
         self._counts = {
             "ok": 0,
             MIC_SOURCE_UNAVAILABLE: 0,
@@ -402,11 +409,25 @@ class MicCaptureProducer:
     # -- one iteration (unit-test seam; also drives the watcher loop) ------
 
     def _tick(self) -> None:
-        """Sample once, convert, push to the sink; record one outcome."""
+        """Sample once, convert, push to the sink; record one outcome.
+
+        The chunk's peak amplitude (max abs normalized sample, 0.0-1.0) is
+        computed from the float capture on every tick with audio and surfaced
+        via last_audio_peak. No per-chunk logging is emitted; the orchestrator
+        samples the status field instead.
+        """
         audio = self._mic_source.sample()
         if audio is None:
-            self._record(MIC_SOURCE_UNAVAILABLE, None)
+            self._record(MIC_SOURCE_UNAVAILABLE, None, detail=None, peak=0.0)
             return
+        # Peak of the normalized float capture (already in [-1, 1]). Computing
+        # here (before PCM16 conversion) avoids re-decoding bytes and works
+        # whether or not conversion/sink later fail, so energy stays visible
+        # even when the send path breaks.
+        peak = float(np.max(np.abs(audio))) if audio.size else 0.0
+        if not math.isfinite(peak) or peak < 0.0:
+            peak = 0.0
+        peak = min(1.0, peak)
         try:
             pcm = to_pcm16_mono_le(
                 audio,
@@ -414,16 +435,28 @@ class MicCaptureProducer:
                 self._input_sample_rate,
             )
         except Exception as exc:  # never crash the loop on a bad conversion
-            self._record(CONVERSION_FAILURE, f"{type(exc).__name__}: {exc}")
+            LOG.warning("mic conversion to PCM16 failed: %s", exc, exc_info=True)
+            self._record(
+                CONVERSION_FAILURE,
+                None,
+                detail=f"{type(exc).__name__}: {exc}",
+                peak=peak,
+            )
             return
         sink = self._sink
         if sink is not None:
             try:
                 sink(pcm)
             except Exception as exc:  # sink failure is recorded, never propagated
-                self._record(SINK_FAILURE, f"{type(exc).__name__}: {exc}")
+                LOG.warning("mic sink send_utterance failed: %s", exc, exc_info=True)
+                self._record(
+                    SINK_FAILURE,
+                    None,
+                    detail=f"{type(exc).__name__}: {exc}",
+                    peak=peak,
+                )
                 return
-        self._record("ok", pcm)
+        self._record("ok", pcm, detail=None, peak=peak)
 
     def _loop(self) -> None:
         while not self._stop.is_set():
@@ -433,7 +466,13 @@ class MicCaptureProducer:
             else:
                 self._stop.wait(0.2)
 
-    def _record(self, outcome_name: str, pcm: bytes | None) -> None:
+    def _record(
+        self,
+        outcome_name: str,
+        pcm: bytes | None,
+        detail: str | None = None,
+        peak: float | None = None,
+    ) -> None:
         with self._lock:
             entry = {
                 "ts": self._clock(),
@@ -446,12 +485,18 @@ class MicCaptureProducer:
             if outcome_name == MIC_SOURCE_UNAVAILABLE:
                 self._counts[MIC_SOURCE_UNAVAILABLE] += 1
                 self._last_failure = MIC_SOURCE_UNAVAILABLE
+                # No exception detail for a source degradation; leave any
+                # earlier sink/conversion detail in place (still relevant).
             elif outcome_name in (CONVERSION_FAILURE, SINK_FAILURE, SINGLE_TAKE_VIOLATED):
                 self._counts[outcome_name] += 1
                 self._last_failure = outcome_name
+                self._last_failure_detail = detail
             else:
                 self._counts["ok"] += 1
                 self._last_failure = None
+                # A success clears any stale failure detail.
+                self._last_failure_detail = None
+            self._last_audio_peak = peak if peak is not None else 0.0
 
     # -- status -------------------------------------------------------------
 
@@ -460,7 +505,9 @@ class MicCaptureProducer:
             return {
                 "last_outcome": self._last_outcome,
                 "last_failure": self._last_failure,
+                "last_failure_detail": self._last_failure_detail,
                 "last_pcm_bytes": len(self._last_pcm) if self._last_pcm else 0,
+                "last_audio_peak": self._last_audio_peak,
                 "outcomes_count": len(self._outcomes),
                 "outcomes": list(self._outcomes),
                 "counts": dict(self._counts),
