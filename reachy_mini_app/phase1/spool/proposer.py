@@ -10,11 +10,14 @@ and 503 backend_unavailable with Retry-After -> backoff + named drop,
 never a silent retry storm.
 
 Wire shape (lobes-cli/docs/decider.md): the body carries no routable
-``model``; the gateway forwards it byte-identical. A ``choice`` question
-answers with ``choice`` + ``confidence`` + ``probabilities``; a ``noul``
-question answers with ``noul``. Errors: ``404 model_not_found`` (never a
-fall-back to general), ``404 role_infeasible``, ``503 backend_unavailable``
-with ``Retry-After``.
+``model``; the gateway forwards it byte-identical. ``questions`` is a dict
+keyed by question name; each question has ``type`` ("choice"|"noul"),
+``instructions`` (str) and, for choice, a ``criteria`` dict of option name
+-> option description (decider.md worked example: "gear" choice, "urgent"
+noul). The response shape is ``answers.<name>``: {``type``: "choice",
+``choice``, ``confidence``, ``probabilities``} or {``type``: "noul",
+``noul``}. Errors: ``404 model_not_found`` (never a fall-back to general),
+``404 role_infeasible``, ``503 backend_unavailable`` with ``Retry-After``.
 
 The transport is injectable (a callable); unit tests inject mocks and
 never touch the network. The default transport lazily imports ``requests``.

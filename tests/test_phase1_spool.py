@@ -140,6 +140,37 @@ class RoundTripTests(unittest.TestCase):
             self.assertEqual(received[0]["id"], proposal["id"])
             self.assertEqual(consumer.named_drop_counts, {})
 
+    def test_request_decision_passes_questions_through_byte_identical(self):
+        # T3 (guard, passes on old AND new): request_decision serializes
+        # questions byte-identically into the body; the questions object is
+        # passed through, never reshaped.
+        questions = {
+            "acknowledge": {
+                "type": "choice",
+                "instructions": "should the robot acknowledge the user's utterance?",
+                "criteria": {
+                    "yes": "the utterance is addressed to the robot or clearly warrants a response",
+                    "no": "background noise, not addressed to the robot, or does not warrant a response",
+                },
+            }
+        }
+        with tempfile.TemporaryDirectory() as spool:
+            transport = FakeTransport([FakeResponse(200, MOCK_DECISION)])
+            proposer = GatewayProposer(
+                make_cfg(spool),
+                gateway_url="http://gateway.example:8000",
+                transport=transport,
+            )
+            proposer.request_decision("state: pick", questions)
+            raw_body = transport.calls[0]["body"]
+            expected = (
+                json.dumps({"state": "state: pick", "questions": questions}).encode("utf-8")
+            )
+            self.assertEqual(raw_body, expected)
+            body = json.loads(raw_body)
+            self.assertEqual(body["questions"], questions)
+            self.assertNotIn("model", body)
+
     def test_gateway_url_derived_from_realtime_url(self):
         cfg = Phase1Config(
             realtime_url="wss://gateway.example:8000/v1/realtime",

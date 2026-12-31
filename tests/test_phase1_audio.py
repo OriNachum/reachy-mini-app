@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import struct
+import tempfile
 import unittest
 from unittest import mock
 
@@ -64,7 +65,7 @@ from reachy_mini_app.phase1.speech.speech_trigger import (
     PROPOSER_DROP,
     SpeechTrigger,
 )
-from reachy_mini_app.phase1.spool.proposer import NamedDrop, ProposerDropError
+from reachy_mini_app.phase1.spool.proposer import GatewayProposer, NamedDrop, ProposerDropError
 
 KEY = "sk-audio-test-secret-do-not-log"
 
@@ -136,6 +137,17 @@ class FakeProposer:
         if self.raise_write is not None:
             raise self.raise_write
         return "/spool/proposal-abc.json"
+
+
+class _FakeResponse:
+    """Minimal stand-in for a requests.Response (status_code + json)."""
+
+    def __init__(self, status_code: int, body=None):
+        self.status_code = status_code
+        self._body = body if body is not None else {}
+
+    def json(self):
+        return self._body
 
 
 class FakeEventSource:
@@ -592,6 +604,100 @@ class TestSpeechTrigger(unittest.TestCase):
         self.assertIsNotNone(trigger._thread)
         trigger.stop(timeout=5.0)
         self.assertIsNone(trigger._thread)
+
+
+# ---------------------------------------------------------------------------
+# Decider wire shape (T1/T2)
+# ---------------------------------------------------------------------------
+
+
+class TestDeciderWireShape(unittest.TestCase):
+    """T1/T2: the captured POST body carries questions as the decider.md
+    contract dict (keyed by name, {type, instructions, criteria}), never a
+    list of {q,type,options}. Mock transport only — no network."""
+
+    def _transcript_event(self, text="hello robot"):
+        return type(
+            "EV",
+            (),
+            {
+                "type": "conversation.item.input_audio_transcription.completed",
+                "payload": {"text": text},
+            },
+        )()
+
+    def _capture_post(self, questions):
+        """Drive SpeechTrigger -> real GatewayProposer -> capture transport;
+        return the captured raw body bytes."""
+        captured = {}
+        decision = {"model": "clef", "answers": {}, "usage": {}}
+
+        def transport(method, url, headers, body, timeout):
+            captured["body"] = body
+            captured["headers"] = dict(headers)
+            return _FakeResponse(200, decision)
+
+        with tempfile.TemporaryDirectory() as spool:
+            cfg = Phase1Config(
+                realtime_url=None,
+                realtime_api_key=None,
+                realtime_api_key_is_set=False,
+                app_host=None,
+                mic_source="none",
+                spool_dir=spool,
+                hat_dir=None,
+            )
+            proposer = GatewayProposer(
+                cfg, gateway_url="http://gateway.example:8000", transport=transport
+            )
+            trigger = SpeechTrigger(
+                event_source=FakeEventSource([self._transcript_event("hello robot")]),
+                proposer=proposer,
+            )
+            trigger._tick()
+        return captured
+
+    def test_wire_questions_is_dict_not_list(self):
+        # T1 (wire, FAIL-on-old): end-to-end shape. Old code sends a list of
+        # {q,type,options} -> this must FAIL; the fix sends the contract dict.
+        captured = self._capture_post(DEFAULT_QUESTIONS)
+        self.assertEqual(captured["headers"]["X-Lobes-Model"], "decider:general")
+        body = json.loads(captured["body"])
+        self.assertNotIn("model", body)  # body carries no routable model
+        questions = body["questions"]
+        self.assertFalse(isinstance(questions, list))  # no top-level list questions
+        self.assertIsInstance(questions, dict)
+        self.assertIn("acknowledge", questions)
+        q = questions["acknowledge"]
+        self.assertEqual(q["type"], "choice")
+        self.assertIsInstance(q["instructions"], str)
+        self.assertGreater(len(q["instructions"]), 0)
+        self.assertIsInstance(q["criteria"], dict)
+        self.assertGreater(len(q["criteria"]), 0)
+        self.assertSetEqual(set(q["criteria"].keys()), {"yes", "no"})
+        for opt, desc in q["criteria"].items():
+            self.assertIsInstance(opt, str)
+            self.assertIsInstance(desc, str)
+        self.assertNotIn("q", q)
+        self.assertNotIn("options", q)
+
+    def test_default_questions_satisfies_decider_schema(self):
+        # T2 (contract schema, FAIL-on-old): DEFAULT_QUESTIONS itself matches
+        # the decider.md schema; old code (list of {q,type,options}) fails.
+        self.assertIsInstance(DEFAULT_QUESTIONS, dict)
+        for name, q in DEFAULT_QUESTIONS.items():
+            self.assertIsInstance(name, str)
+            self.assertIn(q["type"], {"choice", "noul"})
+            if q["type"] == "choice":
+                self.assertIsInstance(q["instructions"], str)
+                self.assertGreater(len(q["instructions"]), 0)
+                self.assertIsInstance(q["criteria"], dict)
+                self.assertGreater(len(q["criteria"]), 0)
+                for opt, desc in q["criteria"].items():
+                    self.assertIsInstance(opt, str)
+                    self.assertIsInstance(desc, str)
+            self.assertNotIn("q", q)
+            self.assertNotIn("options", q)
 
 
 # ---------------------------------------------------------------------------
