@@ -183,6 +183,8 @@ def _disabled_audio_block() -> dict[str, Any]:
         "sample_hz": DEFAULT_AUDIO_SAMPLE_HZ,
         "last_outcome": None,
         "last_failure": None,
+        "last_failure_detail": None,
+        "last_audio_peak": 0.0,
         "proposals_written": 0,
     }
 
@@ -426,6 +428,8 @@ def _audio_block(
             "sample_hz": DEFAULT_AUDIO_SAMPLE_HZ,
             "last_outcome": None,
             "last_failure": failure,
+            "last_failure_detail": None,
+            "last_audio_peak": 0.0,
             "proposals_written": 0,
         }
     snap = producer.snapshot()
@@ -436,6 +440,8 @@ def _audio_block(
         "sample_hz": snap.get("sample_hz", DEFAULT_AUDIO_SAMPLE_HZ),
         "last_outcome": snap.get("last_outcome"),
         "last_failure": snap.get("last_failure") or trig.get("last_failure") or failure,
+        "last_failure_detail": snap.get("last_failure_detail"),
+        "last_audio_peak": snap.get("last_audio_peak"),
         "proposals_written": trig.get("proposals_written", 0),
     }
     # Wave 2 recovery surface (media-half only). With audio_in off the producer

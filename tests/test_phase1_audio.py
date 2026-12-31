@@ -45,9 +45,12 @@ from reachy_mini_app.phase1.features import (
     resolve_features,
 )
 from reachy_mini_app.phase1.speech.mic_capture import (
+    CONVERSION_FAILURE,
+    LOG,
     MAX_SAMPLE_HZ,
     MIC_SOURCE_UNAVAILABLE,
     REALTIME_INPUT_SAMPLE_RATE,
+    SINK_FAILURE,
     MicCaptureProducer,
     MicSource,
     SdkMicSource,
@@ -441,6 +444,52 @@ class TestMicCaptureProducer(unittest.TestCase):
         producer._tick()
         self.assertEqual(producer.snapshot()["last_outcome"], "sink_failure")
 
+    def test_sink_failure_persists_detail_and_outcome(self):
+        sink = FakeSink(fail=True)
+        producer, _, _ = self._make(sink=sink)
+        with self.assertLogs(LOG, level="WARNING") as cm:
+            producer._tick()
+        snap = producer.snapshot()
+        self.assertEqual(snap["last_outcome"], SINK_FAILURE)
+        self.assertIsNotNone(snap["last_failure_detail"])
+        self.assertIn("OSError", snap["last_failure_detail"])
+        self.assertIn("sink blew up", snap["last_failure_detail"])
+        # exc_info traceback reached the journal.
+        self.assertTrue(any("send_utterance failed" in line for line in cm.output))
+
+    def test_conversion_failure_persists_detail_and_outcome(self):
+        # Conversion raises -> producer records CONVERSION_FAILURE with the
+        # exception detail persisted (never lost into the pcm arg).
+        producer, _, _ = self._make()
+        with (
+            mock.patch(
+                "reachy_mini_app.phase1.speech.mic_capture.to_pcm16_mono_le",
+                side_effect=ValueError("bad sample layout"),
+            ),
+            self.assertLogs(LOG, level="WARNING") as cm,
+        ):
+            producer._tick()
+        snap = producer.snapshot()
+        self.assertEqual(snap["last_outcome"], CONVERSION_FAILURE)
+        self.assertIsNotNone(snap["last_failure_detail"])
+        self.assertIn("ValueError", snap["last_failure_detail"])
+        self.assertIn("bad sample layout", snap["last_failure_detail"])
+        self.assertTrue(any("conversion to PCM16 failed" in line for line in cm.output))
+
+    def test_audio_peak_exposed_for_silence_and_full_scale(self):
+        # Silence -> peak ~0.0.
+        producer, _, _ = self._make(source=FakeMicSource(np.zeros(100, dtype=np.float32)))
+        producer._tick()
+        self.assertAlmostEqual(producer.snapshot()["last_audio_peak"], 0.0, places=6)
+        # Full-scale -> peak ~1.0.
+        producer, _, _ = self._make(source=FakeMicSource(np.array([1.0, -1.0], dtype=np.float32)))
+        producer._tick()
+        self.assertAlmostEqual(producer.snapshot()["last_audio_peak"], 1.0, places=6)
+        # Mid amplitude -> proportional peak.
+        producer, _, _ = self._make(source=FakeMicSource(np.array([0.5, -0.5], dtype=np.float32)))
+        producer._tick()
+        self.assertAlmostEqual(producer.snapshot()["last_audio_peak"], 0.5, places=6)
+
 
 # ---------------------------------------------------------------------------
 # SpeechTrigger
@@ -582,6 +631,8 @@ class TestAudioWiring(unittest.TestCase):
                 "sample_hz": DEFAULT_AUDIO_SAMPLE_HZ,
                 "last_outcome": None,
                 "last_failure": None,
+                "last_failure_detail": None,
+                "last_audio_peak": 0.0,
                 "proposals_written": 0,
             },
         )
