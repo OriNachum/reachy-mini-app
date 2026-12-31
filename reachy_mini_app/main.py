@@ -202,10 +202,12 @@ def _shared_realtime(phase1_cfg, ws_factory=None):
     Lifecycle + error semantics (deliberately asymmetric, storm-safe):
 
     - ``recv(timeout)`` DRIVES the connect: it lazily creates + connects the
-      shared client (lock-guarded, once), then reads one event. On ANY error
-      it resets the client (close + clear) and returns None — so the trigger
-      (whose _tick/_loop do not catch) stays alive, and the connect is retried
-      at the trigger's own bounded rate (no busy retry storm).
+      shared client (lock-guarded, once), then reads one event. An idle
+      transport ``TimeoutError`` ("no event yet") returns None WITHOUT
+      resetting the session, so the trigger keeps the SAME client across
+      silent ticks and the connect is retried at the trigger's own bounded
+      rate only on genuine errors (no busy retry storm). Genuine connection
+      errors still reset the client (close + clear) and return None.
     - ``send(pcm)`` is PASSIVE: it uses the already-connected client and raises
       a NAMED RealtimeConnectionError when none is connected yet — the producer
       records that as ``SINK_FAILURE`` (no crash, no retry storm). send never
@@ -250,6 +252,10 @@ def _shared_realtime(phase1_cfg, ws_factory=None):
     def recv(timeout: float | None = 0.2):
         try:
             return _connect().recv_event(timeout=timeout)
+        except TimeoutError:
+            # idle poll: "no event yet" — return None WITHOUT resetting the
+            # session so the trigger's next tick reuses the SAME client.
+            return None
         except Exception:
             _reset()
             return None

@@ -24,6 +24,7 @@ import unittest
 from unittest import mock
 
 import numpy as np
+from test_phase1_realtime import MockFactory, MockWebSocket, session_created
 
 from reachy_mini_app.main import (
     _audio_block,
@@ -815,6 +816,54 @@ class TestSharedRealtime(unittest.TestCase):
         self.assertIsNone(recv())  # connect raises -> swallowed -> None (trigger alive)
         with self.assertRaises(RealtimeConnectionError):
             send(b"x")  # still passive-named (never connected)
+
+    @mock.patch("reachy_mini_app.main.RealtimeClient", FakeRealtimeClient)
+    def test_recv_idle_timeout_keeps_session_alive(self):
+        # T1 (closure, FAIL-on-old): an idle TimeoutError returns None and does
+        # NOT reset the session; the same client stays connected and a
+        # following send() still works. The next poll then returns the event.
+        send, recv = _shared_realtime(_realtime_cfg())
+        FakeRealtimeClient.recv_events = [{"type": "session.created"}]
+        self.assertIsNotNone(recv())  # connect succeeds
+        client = FakeRealtimeClient.instances[0]
+        self.assertTrue(client.connected)
+        # idle poll: TimeoutError -> None, NO reset
+        FakeRealtimeClient.recv_raises = TimeoutError("idle poll")
+        self.assertIsNone(recv())
+        self.assertFalse(client.closed)  # session NOT reset
+        send(b"\x00\x01" * 10)  # send still works on the SAME connected client
+        self.assertEqual(client.sent, [b"\x00\x01" * 10])
+        # second poll: event arrives
+        FakeRealtimeClient.recv_raises = None
+        FakeRealtimeClient.recv_events = [{"type": "input_audio_buffer.speech_stopped"}]
+        self.assertIsNotNone(recv())
+
+    @mock.patch("reachy_mini_app.main.RealtimeClient", FakeRealtimeClient)
+    def test_recv_genuine_connection_error_still_resets(self):
+        # T2 (closure, guard: passes on old AND new): a genuine connection
+        # error (OSError) still resets the client and returns None; send stays
+        # passive-named and never reconnects.
+        send, recv = _shared_realtime(_realtime_cfg())
+        FakeRealtimeClient.recv_events = [{"type": "session.created"}]
+        recv()  # connect
+        client = FakeRealtimeClient.instances[0]
+        FakeRealtimeClient.recv_raises = OSError("ws died")
+        self.assertIsNone(recv())  # swallowed -> None
+        self.assertTrue(client.closed)  # reset closed the dead client
+        with self.assertRaises(RealtimeConnectionError) as ctx:
+            send(b"x")  # passive-named, never connected
+        self.assertIn("not connected yet", str(ctx.exception))
+
+    def test_recv_idle_storm_reconnects_once(self):
+        # T4 (closure, storm regression, FAIL-on-old): N idle recv() ticks must
+        # call the ws factory exactly ONCE (old code reconnects once per tick
+        # after each idle-timeout reset).
+        mock = MockWebSocket([session_created()])
+        factory = MockFactory(mock)
+        send, recv = _shared_realtime(_realtime_cfg(), ws_factory=factory)
+        for _ in range(5):
+            self.assertIsNone(recv())  # idle poll -> None
+        self.assertEqual(len(factory.calls), 1, "no reconnect storm on idle timeout")
 
 
 class TestAudioSinkWiring(unittest.TestCase):

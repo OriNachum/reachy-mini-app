@@ -360,11 +360,21 @@ class RealtimeClient:
         the error is returned as a ServerEvent instead. Binary frames and
         unparsable text raise :class:`RealtimeProtocolError` — per contract
         a binary frame is never audio.
+
+        An idle ``recv`` timeout (``TimeoutError`` from the transport, i.e.
+        "no event yet") is re-raised bare and is NOT recorded as a failure:
+        it is not a connection failure. Only genuine transport errors are
+        wrapped into :class:`RealtimeConnectionError` and recorded.
         """
         self._require_open()
         try:
             raw = self._ws.recv(timeout=timeout)
         except RealtimeError:
+            raise
+        except TimeoutError:
+            # Idle poll: "no event yet", NOT a connection failure. Re-raise
+            # bare so the caller can return None without resetting the
+            # session; do NOT wrap or record "recv_failed".
             raise
         except Exception as exc:
             self._record("connection", "recv_failed", f"ws recv failed: {exc}")

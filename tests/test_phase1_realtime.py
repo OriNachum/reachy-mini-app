@@ -9,6 +9,7 @@ Contract sources (lobes-cli docs, read 2026-12-25):
 - realtime-pipeline.md:334-366 (binary frames are NOT audio)
 - openai-api.md:780-795 (bearer gate)
 """
+
 from __future__ import annotations
 
 import base64
@@ -46,8 +47,13 @@ def make_cfg(url: str | None = "http://thor:8000", key: str | None = KEY, **over
 
 
 def session_created(session_id: str = "sess-1") -> str:
-    return json.dumps({"type": "session.created", "session_id": session_id,
-                       "session": {"input_sample_rate": 16000}})
+    return json.dumps(
+        {
+            "type": "session.created",
+            "session_id": session_id,
+            "session": {"input_sample_rate": 16000},
+        }
+    )
 
 
 class MockWebSocket:
@@ -85,8 +91,9 @@ class MockFactory:
         return self.mock
 
 
-def connected_client(inbound=None, duplex: bool = False, key: str | None = KEY,
-                     url: str | None = "http://thor:8000"):
+def connected_client(
+    inbound=None, duplex: bool = False, key: str | None = KEY, url: str | None = "http://thor:8000"
+):
     mock = MockWebSocket([session_created()] + list(inbound or []))
     factory = MockFactory(mock)
     client = RealtimeClient(make_cfg(url=url, key=key), duplex=duplex, ws_factory=factory)
@@ -145,8 +152,9 @@ class TestConnectFraming(unittest.TestCase):
         self.assertEqual(client.failures[0].code, "missing_url")
 
     def test_handshake_first_event_must_be_session_created(self):
-        inbound = [json.dumps({"type": "error", "code": "invalid_session_config",
-                               "message": "bad rate"})]
+        inbound = [
+            json.dumps({"type": "error", "code": "invalid_session_config", "message": "bad rate"})
+        ]
         mock = MockWebSocket(inbound)
         client = RealtimeClient(make_cfg(), ws_factory=MockFactory(mock))
         with self.assertRaises(RealtimeServerEventError):
@@ -207,10 +215,16 @@ class TestResponseParsing(unittest.TestCase):
     def test_transcript_event_parses_to_structured_result(self):
         inbound = [
             json.dumps({"type": "input_audio_buffer.speech_started", "at_ms": 32}),
-            json.dumps({"type": "input_audio_buffer.speech_stopped", "at_ms": 960,
-                        "reason": "silence"}),
-            json.dumps({"type": "conversation.item.input_audio_transcription.completed",
-                        "item_id": "item-1", "text": "shalom world"}),
+            json.dumps(
+                {"type": "input_audio_buffer.speech_stopped", "at_ms": 960, "reason": "silence"}
+            ),
+            json.dumps(
+                {
+                    "type": "conversation.item.input_audio_transcription.completed",
+                    "item_id": "item-1",
+                    "text": "shalom world",
+                }
+            ),
         ]
         client, _, _ = connected_client(inbound)
         started = client.recv_event()
@@ -227,10 +241,14 @@ class TestResponseParsing(unittest.TestCase):
         pcm = b"\x00\x10" * 2400  # 100 ms @ 24 kHz = 4800 bytes (contract chunk size)
         inbound = [
             json.dumps({"type": "response.created", "response_id": "r-1"}),
-            json.dumps({"type": "response.text.done", "response_id": "r-1",
-                        "text": "hello human"}),
-            json.dumps({"type": "response.audio.delta", "response_id": "r-1",
-                        "delta": base64.b64encode(pcm).decode("ascii")}),
+            json.dumps({"type": "response.text.done", "response_id": "r-1", "text": "hello human"}),
+            json.dumps(
+                {
+                    "type": "response.audio.delta",
+                    "response_id": "r-1",
+                    "delta": base64.b64encode(pcm).decode("ascii"),
+                }
+            ),
             json.dumps({"type": "response.done", "response_id": "r-1"}),
         ]
         client, _, _ = connected_client(inbound)
@@ -257,8 +275,11 @@ class TestResponseParsing(unittest.TestCase):
 
 class TestErrorEvents(unittest.TestCase):
     def test_error_event_raises_typed_and_records_named_failure(self):
-        inbound = [json.dumps({"type": "error", "code": "vad_unavailable",
-                               "message": "silero failed to load"})]
+        inbound = [
+            json.dumps(
+                {"type": "error", "code": "vad_unavailable", "message": "silero failed to load"}
+            )
+        ]
         client, _, _ = connected_client(inbound)
         with self.assertRaises(RealtimeServerEventError) as ctx:
             client.recv_event()
@@ -270,8 +291,11 @@ class TestErrorEvents(unittest.TestCase):
         client.close()
 
     def test_error_event_can_be_returned_not_raised(self):
-        inbound = [json.dumps({"type": "error", "code": "stt_forward_failed",
-                               "message": "parakeet unreachable"})]
+        inbound = [
+            json.dumps(
+                {"type": "error", "code": "stt_forward_failed", "message": "parakeet unreachable"}
+            )
+        ]
         client, _, _ = connected_client(inbound)
         event = client.recv_event(allow_error_events=True)
         self.assertEqual(event.type, "error")
@@ -295,6 +319,19 @@ class TestErrorEvents(unittest.TestCase):
         with self.assertRaises(RealtimeProtocolError):
             client.recv_event()
         self.assertEqual(client.failures[-1].code, "unparsable_text")
+        client.close()
+
+    def test_recv_idle_timeout_re_raises_bare_no_recv_failed_recorded(self):
+        # T3 (client, FAIL-on-old): an idle transport TimeoutError is re-raised
+        # bare, never wrapped into RealtimeConnectionError, and never recorded
+        # as a "recv_failed" failure.
+        mock = MockWebSocket([session_created()])
+        client = RealtimeClient(make_cfg(), ws_factory=MockFactory(mock))
+        client.connect()  # consumes session.created; inbound now exhausted
+        # idle transport -> bare TimeoutError re-raised, not wrapped/recorded
+        with self.assertRaises(TimeoutError):
+            client.recv_event()
+        self.assertFalse(any(f.code == "recv_failed" for f in client.failures))
         client.close()
 
     def test_api_key_never_leaks_into_records_or_errors(self):
@@ -356,8 +393,10 @@ class TestDefaultTransport(unittest.TestCase):
     def test_default_factory_raises_clear_config_error_without_websockets(self):
         from reachy_mini_app.phase1.speech import realtime_client as rc
 
-        real_modules = {name: sys.modules.get(name)
-                        for name in ("websockets", "websockets.sync", "websockets.sync.client")}
+        real_modules = {
+            name: sys.modules.get(name)
+            for name in ("websockets", "websockets.sync", "websockets.sync.client")
+        }
         try:
             for name in real_modules:
                 sys.modules[name] = None  # makes 'from ... import' raise ImportError
