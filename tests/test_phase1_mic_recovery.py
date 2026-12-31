@@ -73,13 +73,14 @@ class FakeReachyMini:
     """Stand-in for the live ReachyMini client: media_released + the acquire/
     release primitives. Never constructs the SDK."""
 
-    def __init__(self, media_released=False):
+    def __init__(self, media_released=False, acquire_media_sticky=False):
         self.media_released_flag = bool(media_released)
         self.media = FakeMedia()
         self.release_media_called = False
         self.acquire_media_called = False
         self.acquire_media_raise = None
         self.release_media_raise = None
+        self.acquire_media_sticky = bool(acquire_media_sticky)
         self.host = "reachy-mini.local"
         self.port = 8000
         self.client = SimpleNamespace(host=self.host, port=self.port)
@@ -100,7 +101,8 @@ class FakeReachyMini:
         self.acquire_media_called = True
         if self.acquire_media_raise is not None:
             raise self.acquire_media_raise
-        self.media_released_flag = False
+        if not self.acquire_media_sticky:
+            self.media_released_flag = False
         # The SDK re-creates the manager on acquire (refreshed media handle).
         self.media = FakeMedia()
 
@@ -200,8 +202,8 @@ class RebuildSource:
         self.pump.close()
 
 
-def _reachy(media_released=False):
-    return FakeReachyMini(media_released=media_released)
+def _reachy(media_released=False, acquire_media_sticky=False):
+    return FakeReachyMini(media_released=media_released, acquire_media_sticky=acquire_media_sticky)
 
 
 def _make_supervisor(
@@ -520,6 +522,67 @@ class TestRecoveryAttempt(unittest.TestCase):
         self.assertEqual(sup.generation, 0)
         self.assertEqual(sup._state, FAILED)
         self.assertIn(RECOVERY_FAILED, sup._outcomes)
+
+    def test_half_state_deadlock_is_broken(self):
+        # daemon reports released:false (holds media) while our client still has
+        # media_released True with a live handle: the half-state. On old code
+        # _is_contended() fail-closes and the cycle never retries (deadlock,
+        # FAILED forever). On the fix it is our own single-consumer hold, the
+        # re-acquire retry runs, and recovery completes (generation 0->1,
+        # RECOVERED).
+        sup = _make_supervisor(
+            media_acquired=False,
+            clock_t=40.0,
+            grace=1.0,
+            media_status=lambda url: {"available": True, "released": False, "no_media": False},
+            reachy_mini=_reachy(media_released=True),
+            max_attempts=3,
+        )
+        reachy = sup._reachy
+        self.assertIsNotNone(reachy.media)
+        self.assertTrue(reachy.media_released)
+        sup._attempt(sup._clock())
+        self.assertTrue(reachy.acquire_media_called)
+        self.assertEqual(sup.generation, 1)
+        self.assertEqual(sup._state, RECOVERED)
+        self.assertIn(MEDIA_RECOVERED, sup._outcomes)
+        self.assertNotIn(RECOVERY_FAILED, sup._outcomes)
+
+    def test_acquire_and_refresh_false_success_returns_false(self):
+        # acquire_media() returns without raising but leaves media_released True
+        # (daemon acquire returned False / early-out): _acquire_and_refresh must
+        # return False, not True (old code returns True on any non-raise).
+        reachy = _reachy(media_released=True, acquire_media_sticky=True)
+        sup = _make_supervisor(
+            media_acquired=True,
+            clock_t=40.0,
+            grace=1.0,
+            reachy_mini=reachy,
+            max_attempts=1,
+        )
+        self.assertFalse(sup._acquire_and_refresh())
+        self.assertTrue(reachy.acquire_media_called)
+        self.assertTrue(reachy.media_released)  # rebuild did not complete
+
+    def test_reacquire_failure_logs_exc_info(self):
+        # The re-acquire failure path must log with exc_info so the live journal
+        # shows the actual exception instead of us inferring from log timing.
+        reachy = _reachy(media_released=True)
+        reachy.acquire_media_raise = OSError("daemon down")
+        sup = _make_supervisor(
+            media_acquired=True,
+            clock_t=40.0,
+            grace=1.0,
+            reachy_mini=reachy,
+            max_attempts=1,
+        )
+        with mock.patch.object(recovery_module.LOG, "warning") as mock_warning:
+            result = sup._acquire_and_refresh()
+        self.assertFalse(result)
+        self.assertTrue(reachy.acquire_media_called)
+        self.assertTrue(mock_warning.called)
+        exc_infos = [call.kwargs.get("exc_info") for call in mock_warning.call_args_list]
+        self.assertIn(True, exc_infos)
 
     def test_cooldown_escalates_and_resets_on_audio(self):
         # The re-warm runs (release + acquire) but the pipeline never restores
