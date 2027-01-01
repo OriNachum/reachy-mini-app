@@ -25,7 +25,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from typing import Any, Callable, Protocol
+from typing import Any, Callable, Mapping, Protocol
 
 from reachy_mini_app.phase1.spool.proposer import ProposerDropError
 
@@ -35,6 +35,14 @@ LOG = logging.getLogger(__name__)
 # keep it minimal and documented here). Shape per lobes-cli/docs/decider.md:
 # a dict keyed by question name; each question carries type ("choice"|"noul"),
 # instructions (str) and, for choice, a criteria dict of option -> description.
+#
+# The ``move`` question labels mirror the MotionExecutor vocabulary
+# (reachy_mini_app/phase1/motion/executor.py MOVE_VOCABULARY) plus ``none``.
+# They are defined here as literals so this module stays observation-only: it
+# never imports the motion executor or any daemon-control surface. The runtime
+# wires the executor to these same labels.
+REACTION_MOVE_LABELS = ("nod", "shake", "tilt_left", "tilt_right", "none")
+
 DEFAULT_QUESTIONS: dict[str, Any] = {
     "acknowledge": {
         "type": "choice",
@@ -43,7 +51,12 @@ DEFAULT_QUESTIONS: dict[str, Any] = {
             "yes": "the utterance is addressed to the robot or clearly warrants a response",
             "no": "background noise, not addressed to the robot, or does not warrant a response",
         },
-    }
+    },
+    "move": {
+        "type": "choice",
+        "instructions": "which predefined move should the robot make in response to the utterance?",
+        "criteria": {label: f"execute the {label} move" for label in REACTION_MOVE_LABELS},
+    },
 }
 
 MAX_CONTEXT = 200
@@ -52,6 +65,11 @@ MAX_OUTCOMES = 50
 EMPTY_TRANSCRIPT = "empty_transcript"
 PROPOSER_DROP = "proposer_drop"
 WRITE_FAILURE = "write_failure"
+MOVE_QUESTION = "move"
+MOVE_SKIP_FRAGMENT = "move_skipped_fragment"
+# Moves fire only on transcripts at least this long; shorter fragments are a
+# named drop and no move is proposed/executed.
+MIN_TRANSCRIPT_CHARS = 6
 TRANSCRIPTION_COMPLETED = "conversation.item.input_audio_transcription.completed"
 
 
@@ -106,8 +124,15 @@ class SpeechTrigger:
         self._last_failure: str | None = None
         self._last_transcript: str | None = None
         self._last_proposal_path: str | None = None
+        self._last_move: str | None = None
         self.proposals_written = 0
-        self._counts = {"ok": 0, EMPTY_TRANSCRIPT: 0, PROPOSER_DROP: 0, WRITE_FAILURE: 0}
+        self._counts = {
+            "ok": 0,
+            EMPTY_TRANSCRIPT: 0,
+            PROPOSER_DROP: 0,
+            WRITE_FAILURE: 0,
+            MOVE_SKIP_FRAGMENT: 0,
+        }
 
     # -- lifecycle ----------------------------------------------------------
 
@@ -151,17 +176,42 @@ class SpeechTrigger:
         except Exception as exc:  # any proposer failure is a named drop, never silent
             self._record(PROPOSER_DROP, text, None, failure=f"{type(exc).__name__}: {exc}")
             return
+        # Extract the decider's move choice (the MotionExecutor labels live in
+        # REACTION_MOVE_LABELS; the runtime maps a non-"none" choice to a move).
+        move_choice = self._extract_move(decision)
+        # ``none`` is the explicit no-move label: normalize to no move.
+        if not move_choice or move_choice == "none":
+            move_choice = None
+        # Transcript-quality gate for moves: fragments never fire a move, but a
+        # non-empty transcript still keeps the existing proposal path (component 5).
+        fragment = len(text) < MIN_TRANSCRIPT_CHARS
+        if fragment:
+            self._record(MOVE_SKIP_FRAGMENT, text, None, move_choice=None)
         try:
             path = self._proposer.write_proposal(decision)
         except Exception as exc:  # write failure is a named drop, never retried
             self._record(WRITE_FAILURE, text, None, failure=f"{type(exc).__name__}: {exc}")
             return
-        self._record("ok", text, path)
+        if not fragment:
+            self._record("ok", text, path, move_choice=move_choice)
 
     def _loop(self) -> None:
         while not self._stop.is_set():
             self._tick()
             self._stop.wait(0.2)
+
+    def _extract_move(self, decision: Mapping[str, Any]) -> str | None:
+        """Read the decider's ``move`` answer choice from the structured
+        decision body (``answers.<name>.choice``). Returns ``None`` when
+        absent or not a choice."""
+        answers = decision.get("answers") or {}
+        if not isinstance(answers, Mapping):
+            return None
+        move_answer = answers.get(MOVE_QUESTION)
+        if isinstance(move_answer, Mapping):
+            choice = move_answer.get("choice")
+            return str(choice) if choice is not None else None
+        return None
 
     def _record(
         self,
@@ -169,6 +219,7 @@ class SpeechTrigger:
         transcript: str | None,
         path: str | None,
         failure: str | None = None,
+        move_choice: str | None = None,
     ) -> None:
         with self._lock:
             entry = {
@@ -176,6 +227,7 @@ class SpeechTrigger:
                 "outcome": outcome_name,
                 "transcript": transcript,
                 "proposal_path": path,
+                "move_choice": move_choice,
             }
             if len(self._outcomes) >= self._max_outcomes:
                 self._outcomes.pop(0)
@@ -189,16 +241,24 @@ class SpeechTrigger:
             if outcome_name == EMPTY_TRANSCRIPT:
                 self._counts[EMPTY_TRANSCRIPT] += 1
                 self._last_failure = EMPTY_TRANSCRIPT
+                self._last_move = None
+            elif outcome_name == MOVE_SKIP_FRAGMENT:
+                self._counts[MOVE_SKIP_FRAGMENT] += 1
+                self._last_failure = MOVE_SKIP_FRAGMENT
+                self._last_move = None
             elif outcome_name == PROPOSER_DROP:
                 self._counts[PROPOSER_DROP] += 1
                 self._last_failure = failure or PROPOSER_DROP
+                self._last_move = None
             elif outcome_name == WRITE_FAILURE:
                 self._counts[WRITE_FAILURE] += 1
                 self._last_failure = failure or WRITE_FAILURE
+                self._last_move = None
             else:
                 self._counts["ok"] += 1
                 self.proposals_written += 1
                 self._last_failure = None
+                self._last_move = move_choice
 
     # -- status -------------------------------------------------------------
 
@@ -209,6 +269,7 @@ class SpeechTrigger:
                 "last_failure": self._last_failure,
                 "last_transcript": self._last_transcript,
                 "last_proposal_path": self._last_proposal_path,
+                "last_move": self._last_move,
                 "proposals_written": self.proposals_written,
                 "outcomes": list(self._outcomes),
                 "counts": dict(self._counts),
@@ -227,7 +288,11 @@ __all__ = [
     "EMPTY_TRANSCRIPT",
     "MAX_CONTEXT",
     "MAX_OUTCOMES",
+    "MIN_TRANSCRIPT_CHARS",
+    "MOVE_QUESTION",
+    "MOVE_SKIP_FRAGMENT",
     "PROPOSER_DROP",
+    "REACTION_MOVE_LABELS",
     "TRANSCRIPTION_COMPLETED",
     "WRITE_FAILURE",
     "EventSource",

@@ -1,0 +1,208 @@
+"""Phase-1 reaction wave: duplex audio-out + echo guard unit tests.
+
+MOCKS ONLY: the voice-out backend is injected, so no socket, HTTP, or robot
+is involved. ``VoiceOut``'s own PCM -> WAV (24 kHz mono PCM16) wrapping is
+covered by test_phase1_voice_out; here we assert duplex_out buffers deltas,
+captures ``response.text.done`` text + latency, and hands the concatenated PCM
+to the injected voice-out.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import unittest
+import wave
+
+from reachy_mini_app.phase1.speech.duplex_out import (
+    CAP_BYTES,
+    DUPLEX_BUFFER_CAP,
+    DUPLEX_PLAYBACK_FAILED,
+    RESPONSE_AUDIO_DELTA,
+    RESPONSE_CREATED,
+    RESPONSE_DONE,
+    RESPONSE_TEXT_DONE,
+    DuplexAudioOut,
+)
+from reachy_mini_app.phase1.speech.echo_guard import (
+    DEFAULT_ECHO_COOLDOWN_S,
+    SELF_ECHO_GUARD,
+    EchoGuard,
+)
+from reachy_mini_app.phase1.speech.voice_out import (
+    TONE_SAMPLE_RATE,
+    VoiceOut,
+    VoiceOutBackendError,
+)
+from reachy_mini_app.phase1.config import Phase1Config
+
+
+def make_cfg() -> Phase1Config:
+    return Phase1Config(
+        realtime_url=None,
+        realtime_api_key=None,
+        realtime_api_key_is_set=False,
+        app_host=None,
+        mic_source="none",
+        spool_dir=None,
+        hat_dir=None,
+    )
+
+
+def ev(etype: str, payload: dict | None = None):
+    return type("EV", (), {"type": etype, "payload": payload or {}})()
+
+
+class RecordingVoiceOut:
+    """Voice-out stand-in implementing the VoiceOutLike play_reply protocol."""
+
+    def __init__(self, fail: bool = False) -> None:
+        self.calls: list[tuple[bytes, str]] = []
+        self.fail = fail
+
+    def play_reply(self, audio_bytes: bytes, fmt: str = "pcm16") -> None:
+        self.calls.append((bytes(audio_bytes), fmt))
+        if self.fail:
+            raise VoiceOutBackendError("speaker exploded")
+
+
+# --------------------------------------------------------------------------
+# DuplexAudioOut
+# --------------------------------------------------------------------------
+
+
+class TestDuplexHappyPath(unittest.TestCase):
+    def test_accumulates_deltas_and_plays(self):
+        voice_out = RecordingVoiceOut()
+        du = DuplexAudioOut(voice_out)
+        pcm1 = b"\x00\x10" * 2400  # 100 ms
+        pcm2 = b"\xff\x00" * 2400  # 100 ms
+        du.on_event(ev(RESPONSE_CREATED, {"response_id": "r-1"}))
+        du.on_event(ev(RESPONSE_TEXT_DONE, {"response_id": "r-1", "text": "shalom"}))
+        du.on_event(ev(RESPONSE_AUDIO_DELTA, {"response_id": "r-1", "delta": base64.b64encode(pcm1).decode()}))
+        du.on_event(ev(RESPONSE_AUDIO_DELTA, {"response_id": "r-1", "delta": base64.b64encode(pcm2).decode()}))
+        du.on_event(ev(RESPONSE_DONE, {"response_id": "r-1"}))
+        self.assertEqual(len(voice_out.calls), 1)
+        audio, fmt = voice_out.calls[0]
+        self.assertEqual(fmt, "pcm16")
+        self.assertEqual(audio, pcm1 + pcm2)  # concatenated deltas
+        self.assertEqual(du.last_reply_text, "shalom")
+        self.assertIsNotNone(du.last_reply_latency_s)
+        self.assertGreaterEqual(du.last_reply_latency_s, 0.0)
+        self.assertEqual(du.last_outcome, "ok")
+        self.assertEqual(du.failures, [])
+
+    def test_hands_real_voice_out_the_pcm_for_wrap(self):
+        # duplex_out feeds concatenated PCM to VoiceOut, which wraps it to a
+        # 24 kHz mono PCM16 WAV (VoiceOut's wrapping is tested elsewhere).
+        class WavReadingBackend:
+            def __init__(self) -> None:
+                self.payloads: list[bytes] = []
+            def play(self, file_path: str) -> None:
+                with open(file_path, "rb") as fh:
+                    self.payloads.append(fh.read())
+
+        backend = WavReadingBackend()
+        voice_out = VoiceOut(make_cfg(), backend=backend)
+        du = DuplexAudioOut(voice_out)
+        pcm = b"\x00\x10" * 2400  # 100 ms
+        du.on_event(ev(RESPONSE_CREATED))
+        du.on_event(ev(RESPONSE_AUDIO_DELTA, {"delta": base64.b64encode(pcm).decode()}))
+        du.on_event(ev(RESPONSE_DONE))
+        self.assertEqual(len(backend.payloads), 1)
+        payload = backend.payloads[0]
+        self.assertEqual(payload[:4], b"RIFF")
+        self.assertEqual(payload[8:12], b"WAVE")
+        with wave.open(io.BytesIO(payload), "rb") as wav:
+            self.assertEqual(wav.getnchannels(), 1)
+            self.assertEqual(wav.getsampwidth(), 2)
+            self.assertEqual(wav.getframerate(), TONE_SAMPLE_RATE)
+            self.assertEqual(wav.readframes(wav.getnframes()), pcm)
+        self.assertEqual(du.last_outcome, "ok")
+
+    def test_reply_text_captured(self):
+        voice_out = RecordingVoiceOut()
+        du = DuplexAudioOut(voice_out)
+        du.on_event(ev(RESPONSE_CREATED))
+        du.on_event(ev(RESPONSE_TEXT_DONE, {"text": "mavor khir"}))
+        du.on_event(ev(RESPONSE_DONE))
+        self.assertEqual(du.last_reply_text, "mavor khir")
+        self.assertEqual(du.last_outcome, "ok")
+
+    def test_events_outside_turn_are_ignored(self):
+        voice_out = RecordingVoiceOut()
+        du = DuplexAudioOut(voice_out)
+        du.on_event(ev(RESPONSE_AUDIO_DELTA, {"delta": base64.b64encode(b"AA==").decode()}))
+        du.on_event(ev(RESPONSE_DONE))
+        self.assertEqual(voice_out.calls, [])
+        self.assertIsNone(du.last_outcome)
+
+    def test_flush_plays_partial_buffer(self):
+        voice_out = RecordingVoiceOut()
+        du = DuplexAudioOut(voice_out)
+        du.on_event(ev(RESPONSE_CREATED))
+        du.on_event(ev(RESPONSE_AUDIO_DELTA, {"delta": base64.b64encode(b"\x01\x02").decode()}))
+        du.flush()
+        self.assertEqual(len(voice_out.calls), 1)
+        self.assertEqual(voice_out.calls[0][0], b"\x01\x02")
+        self.assertFalse(du._receiving)
+
+
+class TestDuplexBufferCap(unittest.TestCase):
+    def test_cap_exceeded_is_named_drop_no_play(self):
+        voice_out = RecordingVoiceOut()
+        du = DuplexAudioOut(voice_out)
+        du.on_event(ev(RESPONSE_CREATED))
+        big = b"\x00\x00" * (CAP_BYTES + 1)
+        du.on_event(ev(RESPONSE_AUDIO_DELTA, {"delta": base64.b64encode(big).decode()}))
+        self.assertEqual(voice_out.calls, [])  # nothing played
+        self.assertEqual(du.last_outcome, DUPLEX_BUFFER_CAP)
+        self.assertEqual(du.failures[-1]["name"], DUPLEX_BUFFER_CAP)
+
+
+class TestDuplexPlaybackFailure(unittest.TestCase):
+    def test_backend_failure_is_named_single_no_retry(self):
+        voice_out = RecordingVoiceOut(fail=True)
+        du = DuplexAudioOut(voice_out)
+        du.on_event(ev(RESPONSE_CREATED))
+        du.on_event(ev(RESPONSE_AUDIO_DELTA, {"delta": base64.b64encode(b"\x01\x02").decode()}))
+        du.on_event(ev(RESPONSE_DONE))
+        self.assertEqual(len(voice_out.calls), 1)  # played once, no retry storm
+        self.assertEqual(du.last_outcome, DUPLEX_PLAYBACK_FAILED)
+        self.assertEqual(du.failures[-1]["name"], DUPLEX_PLAYBACK_FAILED)
+        self.assertIsNone(du.last_reply_text)
+
+
+# --------------------------------------------------------------------------
+# Echo guard
+# --------------------------------------------------------------------------
+
+
+class TestEchoGuard(unittest.TestCase):
+    def test_not_suppressed_before_playback(self):
+        guard = EchoGuard(cooldown_s=1.5, clock=lambda: 0.0)
+        self.assertFalse(guard.is_suppressed())
+
+    def test_suppressed_during_playback_and_cooldown(self):
+        t = [0.0]
+        guard = EchoGuard(cooldown_s=1.5, clock=lambda: t[0])
+        guard.mark_playback_started()
+        self.assertTrue(guard.is_suppressed())  # playing
+        guard.mark_playback_ended()             # cooldown starts at t=0
+        self.assertTrue(guard.is_suppressed())  # still in cooldown
+        t[0] = 1.0                              # 1.0 s < 1.5 s cooldown
+        self.assertTrue(guard.is_suppressed())
+        t[0] = 2.0                              # past cooldown
+        self.assertFalse(guard.is_suppressed())
+        self.assertFalse(guard._playing)
+
+    def test_snapshot_shape(self):
+        guard = EchoGuard(cooldown_s=1.5, clock=lambda: 0.0)
+        snap = guard.snapshot()
+        self.assertEqual(snap["suppressed"], False)
+        self.assertEqual(snap["cooldown_s"], DEFAULT_ECHO_COOLDOWN_S)
+        self.assertEqual(SELF_ECHO_GUARD, "self_echo_guard")
+
+
+if __name__ == "__main__":
+    unittest.main()

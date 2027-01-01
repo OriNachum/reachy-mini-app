@@ -590,7 +590,7 @@ class TestSpeechTrigger(unittest.TestCase):
         proposer = FakeProposer()
         non_trigger = type("EV", (), {"type": "input_audio_buffer.speech_started", "payload": {}})()
         trigger = SpeechTrigger(
-            event_source=FakeEventSource([non_trigger, self._transcript_event("hi")]),
+            event_source=FakeEventSource([non_trigger, self._transcript_event("hello robot")]),
             proposer=proposer,
         )
         trigger._tick()  # consumes speech_started, ignored

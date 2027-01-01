@@ -42,6 +42,7 @@ ALL_OFF = {
     "demo_motion": "off",
     "torque_hold": "off",
     "audio_in": "off",
+    "reaction": "off",
 }
 
 BACKED = {
@@ -86,7 +87,7 @@ class TestKnownFeatures(unittest.TestCase):
     def test_known_features_tuple(self):
         self.assertEqual(
             KNOWN_FEATURES,
-            ("vision", "lora_adapters", "demo_motion", "torque_hold", "audio_in"),
+            ("vision", "lora_adapters", "demo_motion", "torque_hold", "audio_in", "reaction"),
         )
 
     def test_one_env_var_per_feature(self):
@@ -98,6 +99,7 @@ class TestKnownFeatures(unittest.TestCase):
                 "demo_motion": "PHASE1_FEATURE_DEMO_MOTION",
                 "torque_hold": "PHASE1_FEATURE_TORQUE_HOLD",
                 "audio_in": "PHASE1_FEATURE_AUDIO_IN",
+                "reaction": "PHASE1_FEATURE_REACTION",
             },
         )
 
@@ -109,6 +111,8 @@ class TestResolveDefaults(unittest.TestCase):
         self.assertFalse(feats.lora_adapters)
         self.assertFalse(feats.demo_motion)
         self.assertFalse(feats.torque_hold)
+        self.assertFalse(feats.audio_in)
+        self.assertFalse(feats.reaction)
 
     def test_state_shape_all_off(self):
         self.assertEqual(resolve_features({}).state(), ALL_OFF)
@@ -126,6 +130,7 @@ class TestToggleParsing(unittest.TestCase):
             "PHASE1_FEATURE_LORA_ADAPTERS": "Off",
             "PHASE1_FEATURE_DEMO_MOTION": "on",
             "PHASE1_FEATURE_TORQUE_HOLD": "OFF",
+            "PHASE1_FEATURE_REACTION": "off",
             **BACKED,
         }
         feats = resolve_features(env)
@@ -134,6 +139,7 @@ class TestToggleParsing(unittest.TestCase):
         self.assertTrue(feats.demo_motion)
         self.assertFalse(feats.torque_hold)
         self.assertFalse(feats.audio_in)
+        self.assertFalse(feats.reaction)
         self.assertEqual(
             feats.state(),
             {
@@ -142,6 +148,7 @@ class TestToggleParsing(unittest.TestCase):
                 "demo_motion": "on",
                 "torque_hold": "off",
                 "audio_in": "off",
+                "reaction": "off",
             },
         )
 
@@ -195,6 +202,7 @@ class TestBackingRequirements(unittest.TestCase):
     def test_demo_motion_needs_no_backing(self):
         feats = resolve_features({"PHASE1_FEATURE_DEMO_MOTION": "on"})
         self.assertTrue(feats.demo_motion)
+        self.assertFalse(feats.reaction)
         self.assertEqual(
             feats.state(),
             {
@@ -203,6 +211,7 @@ class TestBackingRequirements(unittest.TestCase):
                 "demo_motion": "on",
                 "torque_hold": "off",
                 "audio_in": "off",
+                "reaction": "off",
             },
         )
 
@@ -212,6 +221,7 @@ class TestBackingRequirements(unittest.TestCase):
         feats = resolve_features({"PHASE1_FEATURE_TORQUE_HOLD": "on"})
         self.assertTrue(feats.torque_hold)
         self.assertFalse(feats.demo_motion)
+        self.assertFalse(feats.reaction)
         self.assertEqual(
             feats.state(),
             {
@@ -220,6 +230,7 @@ class TestBackingRequirements(unittest.TestCase):
                 "demo_motion": "off",
                 "torque_hold": "on",
                 "audio_in": "off",
+                "reaction": "off",
             },
         )
 
@@ -337,6 +348,7 @@ class TestPhase1StatusFeatures(unittest.TestCase):
                 "demo_motion": "on",
                 "torque_hold": "off",
                 "audio_in": "off",
+                "reaction": "off",
             },
         )
 
@@ -370,6 +382,13 @@ class TestPhase1StatusFeatures(unittest.TestCase):
                     "last_failure_detail": None,
                     "last_audio_peak": 0.0,
                     "proposals_written": 0,
+                },
+                "reaction": {
+                    "enabled": False,
+                    "last_move": None,
+                    "last_outcome": None,
+                    "idle_running": False,
+                    "failure_count": 0,
                 },
                 "hat": {"hat": "not configured"},
             },
