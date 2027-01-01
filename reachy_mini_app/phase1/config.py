@@ -29,6 +29,13 @@ ENV_SPOOL_DIR = "PHASE1_SPOOL_DIR"
 ENV_HAT_DIR = "PHASE1_HAT_DIR"
 ENV_HAT_TAG = "PHASE1_HAT_TAG"
 
+# Daemon HTTP base URL for the reaction motion executor and the voice-out
+# sound backend. Reuse the session's resolved daemon base URL (REACHY_APP_HOST
+# pin via phase1/session.py parse_host_pin) when a pin is set; otherwise this
+# knob (PHASE1_ROBOT_DAEMON_URL, config-driven, no default IP literal) is the
+# fallback. Unset -> None (no daemon HTTP motion/sound path).
+ENV_ROBOT_DAEMON_URL = "PHASE1_ROBOT_DAEMON_URL"
+
 ENV_VISION_BACKEND = "PHASE1_VISION_BACKEND"
 ENV_VISION_TIMEOUT = "PHASE1_VISION_TIMEOUT_S"
 
@@ -75,6 +82,7 @@ class Phase1Config:
     vision_url: str | None = None
     vision_api_key_is_set: bool = False
     vision_timeout: float = DEFAULT_VISION_TIMEOUT_S
+    robot_daemon_url: str | None = None
 
 
 def resolve(env: Mapping[str, str] | None = None) -> Phase1Config:
@@ -130,4 +138,5 @@ def resolve(env: Mapping[str, str] | None = None) -> Phase1Config:
         vision_url=vision_url,
         vision_api_key_is_set=vision_api_key_is_set,
         vision_timeout=vision_timeout,
+        robot_daemon_url=e.get(ENV_ROBOT_DAEMON_URL),
     )

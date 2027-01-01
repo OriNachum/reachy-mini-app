@@ -303,6 +303,19 @@ class TestPhase1Routes(unittest.TestCase):
                 "demo_motion": "off",
                 "torque_hold": "off",
                 "audio_in": "off",
+                "reaction": "off",
+            },
+        )
+        self.assertEqual(
+            body["reaction"],
+            {
+                "enabled": False,
+                "last_reply_text": None,
+                "last_reply_latency_s": None,
+                "last_move": None,
+                "last_outcome": None,
+                "last_reaction_ts": None,
+                "named_drops": 0,
             },
         )
         self.assertEqual(client.post("/phase1/mute").json(), {"phase1": "not configured"})
