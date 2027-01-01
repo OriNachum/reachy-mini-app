@@ -60,6 +60,11 @@ LOG = logging.getLogger(__name__)
 SCAFFOLD_YAW_AMPLITUDE_DEG = 30.0
 SCAFFOLD_ANTENNA_AMPLITUDE_DEG = 25.0
 
+#: Bound on the transcript text exposed in the /phase1/status "audio" block.
+#: The trigger already holds the full text; the status block surfaces a
+#: truncated copy so an unbounded transcript cannot bloat the endpoint.
+LAST_TRANSCRIPT_MAX_CHARS = 200
+
 
 def register_phase1_routes(
     settings_app,
@@ -449,6 +454,9 @@ def _audio_block(
         "last_failure_detail": snap.get("last_failure_detail"),
         "last_audio_peak": snap.get("last_audio_peak"),
         "proposals_written": trig.get("proposals_written", 0),
+        "last_transcript": (
+            (trig.get("last_transcript") or "")[:LAST_TRANSCRIPT_MAX_CHARS] or None
+        ),
     }
     # Wave 2 recovery surface (media-half only). With audio_in off the producer
     # is None and the disabled block above is returned (no recovery keys);

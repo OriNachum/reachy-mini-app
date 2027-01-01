@@ -181,7 +181,10 @@ class SpeechTrigger:
                 self._outcomes.pop(0)
             self._outcomes.append(entry)
             self._last_outcome = outcome_name
-            self._last_transcript = transcript
+            if transcript:
+                # Keep the most recent NON-EMPTY transcript: an empty
+                # transcription.completed event must not blank a good previous one.
+                self._last_transcript = transcript
             self._last_proposal_path = path
             if outcome_name == EMPTY_TRANSCRIPT:
                 self._counts[EMPTY_TRANSCRIPT] += 1

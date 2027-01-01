@@ -400,6 +400,15 @@ class MicRecoverySupervisor:
         a non-raise is not enough: we verify the rebuild actually completed by
         checking ``media_released`` is False afterwards, and return False on a
         false success.
+
+        Producer-not-ready race (wave 2.7): after a release the daemon's
+        reachymini producer re-registers asynchronously, so the first acquire()
+        can raise KeyError "Producer ... not found." before the app's own
+        _wait_for_producer ever runs. On that KeyError we wait for the producer
+        and retry acquire() exactly once, then fall through to the normal
+        rebuild-completed check. Any other exception, a False wait_for_producer,
+        or a raising retry fails the cycle as today (return False) — no crash,
+        no nested loop, no infinite retry.
         """
         if not getattr(self._reachy, "media_released", False):
             return False  # we did not release it; handle not ours to refresh
@@ -408,6 +417,25 @@ class MicRecoverySupervisor:
             return False
         try:
             acquire()
+        except KeyError:
+            # Producer-not-ready race (wave 2.7): after a release the daemon's
+            # reachymini producer re-registers asynchronously, so the first
+            # acquire() can raise KeyError "Producer ... not found." before the
+            # app's own _wait_for_producer ever runs. Wait for the producer,
+            # then retry acquire() ONCE (the SDK rebuild is idempotent: a failed
+            # _configure_mediamanager leaves _media_released True, so the retry
+            # re-runs the rebuild safely).
+            if not self._wait_for_producer():
+                LOG.warning(
+                    "media re-acquire: producer not ready; wait_for_producer returned False",
+                    exc_info=True,
+                )
+                return False
+            try:
+                acquire()
+            except Exception:
+                LOG.warning("media re-acquire retry raised; treating as unavailable", exc_info=True)
+                return False
         except Exception:
             LOG.warning("media re-acquire raised; treating as unavailable", exc_info=True)
             return False

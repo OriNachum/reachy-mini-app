@@ -33,6 +33,7 @@ from reachy_mini_app.main import (
     _shared_realtime,
     _start_audio_wave,
     register_phase1_routes,
+    LAST_TRANSCRIPT_MAX_CHARS,
 )
 from reachy_mini_app.phase1.config import (
     DEFAULT_AUDIO_SAMPLE_HZ,
@@ -827,6 +828,91 @@ class TestAudioWiring(unittest.TestCase):
         self.assertNotIn("key", serialized)
         self.assertNotIn("http", serialized)
         self.assertNotIn("REDACTED", serialized)
+
+    def _transcript_event_obj(self, text="hello robot"):
+        return type(
+            "EV",
+            (),
+            {
+                "type": "conversation.item.input_audio_transcription.completed",
+                "payload": {"text": text},
+            },
+        )()
+
+    def test_audio_block_exposes_last_transcript_after_transcription_event(self):
+        # Wave 2.7: feeding a conversation.item.input_audio_transcription.completed
+        # event through the trigger surfaces the transcript text as
+        # "last_transcript" in the /phase1/status audio block.
+        source = FakeMicSource(np.array([0.1], dtype=np.float32))
+        sink = FakeSink()
+        producer = MicCaptureProducer(mic_source=source, sink=sink, sample_hz=0.5)
+        producer.start()
+        try:
+            proposer = FakeProposer()
+            trigger = SpeechTrigger(
+                event_source=FakeEventSource([self._transcript_event_obj()]),
+                proposer=proposer,
+            )
+            trigger.start()
+            try:
+                trigger._tick()
+                block = _audio_block(producer, trigger, "sdk", None)
+                self.assertEqual(block["last_transcript"], "hello robot")
+                self.assertEqual(trigger.snapshot()["last_transcript"], "hello robot")
+            finally:
+                trigger.stop()
+        finally:
+            producer.stop()
+
+    def test_audio_block_last_transcript_truncated_to_bound(self):
+        # The exposed transcript is truncated to LAST_TRANSCRIPT_MAX_CHARS so an
+        # unbounded transcript cannot bloat the endpoint.
+        source = FakeMicSource(np.array([0.1], dtype=np.float32))
+        sink = FakeSink()
+        producer = MicCaptureProducer(mic_source=source, sink=sink, sample_hz=0.5)
+        producer.start()
+        try:
+            proposer = FakeProposer()
+            long_text = "x" * 500
+            trigger = SpeechTrigger(
+                event_source=FakeEventSource([self._transcript_event_obj(long_text)]),
+                proposer=proposer,
+            )
+            trigger.start()
+            try:
+                trigger._tick()
+                block = _audio_block(producer, trigger, "sdk", None)
+                self.assertEqual(len(block["last_transcript"]), LAST_TRANSCRIPT_MAX_CHARS)
+                self.assertEqual(block["last_transcript"], "x" * LAST_TRANSCRIPT_MAX_CHARS)
+            finally:
+                trigger.stop()
+        finally:
+            producer.stop()
+
+    def test_audio_block_empty_transcript_does_not_blank_previous(self):
+        # An empty transcription.completed event must not blank a good previous
+        # last_transcript (silence-by-erosion is not acceptable).
+        source = FakeMicSource(np.array([0.1], dtype=np.float32))
+        sink = FakeSink()
+        producer = MicCaptureProducer(mic_source=source, sink=sink, sample_hz=0.5)
+        producer.start()
+        try:
+            proposer = FakeProposer()
+            good = self._transcript_event_obj("good transcript")
+            empty = self._transcript_event_obj("")
+            trigger = SpeechTrigger(
+                event_source=FakeEventSource([good, empty]), proposer=proposer
+            )
+            trigger.start()
+            try:
+                trigger._tick()  # good transcript -> last_transcript set
+                trigger._tick()  # empty -> must NOT blank
+                block = _audio_block(producer, trigger, "sdk", None)
+                self.assertEqual(block["last_transcript"], "good transcript")
+            finally:
+                trigger.stop()
+        finally:
+            producer.stop()
 
 
 # ---------------------------------------------------------------------------
