@@ -642,6 +642,58 @@ class TestRecoveryAttempt(unittest.TestCase):
         self.assertEqual(sup._cooldown_cycles, 0)
         self.assertEqual(sup._cooldown_seconds(), 0.0)
 
+    def test_acquire_keyerror_then_wait_for_producer_retry_succeeds(self):
+        # Wave 2.7 (a): acquire raises KeyError once (producer not ready),
+        # wait_for_producer -> True, retry succeeds -> recovery proceeds
+        # (RECOVERED, generation 0->1), acquire called exactly twice, no extra cycles.
+        calls = {"n": 0}
+        reachy = _reachy(media_released=True)
+
+        def acquire_media():
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise KeyError("Producer reachymini not found.")
+            # retry succeeds: SDK rebuild completed (media_released cleared)
+            reachy.media_released_flag = False
+            reachy.media = FakeMedia()
+
+        reachy.acquire_media = acquire_media
+        sup = _make_supervisor(
+            media_acquired=True,
+            clock_t=40.0,
+            grace=1.0,
+            reachy_mini=reachy,
+            max_attempts=1,
+            wait_for_producer=True,
+        )
+        with _REBUILD_PATCHES:
+            sup._attempt(sup._clock())
+        self.assertEqual(sup._state, RECOVERED)
+        self.assertEqual(calls["n"], 2)
+        self.assertEqual(sup.generation, 1)
+        self.assertIn(MEDIA_RECOVERED, sup._outcomes)
+        self.assertNotIn(RECOVERY_FAILED, sup._outcomes)
+
+    def test_acquire_keyerror_wait_for_producer_false_cycle_fails_once(self):
+        # Wave 2.7 (b): acquire raises KeyError, wait_for_producer -> False ->
+        # cycle fails (FAILED), no crash, no retry storm (acquire called exactly once).
+        reachy = _reachy(media_released=True)
+        reachy.acquire_media_raise = KeyError("Producer reachymini not found.")
+        sup = _make_supervisor(
+            media_acquired=True,
+            clock_t=40.0,
+            grace=1.0,
+            reachy_mini=reachy,
+            max_attempts=1,
+            wait_for_producer=False,
+        )
+        with _REBUILD_PATCHES:
+            sup._attempt(sup._clock())
+        self.assertEqual(sup._state, FAILED)
+        self.assertIn(RECOVERY_FAILED, sup._outcomes)
+        self.assertEqual(reachy.acquire_media_called, 1)  # exactly once, no retry
+        self.assertEqual(sup.generation, 0)
+
 
 class TestSupervisorLifecycle(unittest.TestCase):
     """Bounded start/close with join (AudioPump-style lifecycle)."""
