@@ -251,5 +251,75 @@ class TestDuplexEchoGuardWiring(unittest.TestCase):
             self.assertEqual(captured["function"].__func__, EchoGuard.mark_playback_ended)
 
 
+class TestDuplexTurnSuppression(unittest.TestCase):
+    """Finding 5: turn-level echo suppression.
+
+    When a transcription lands inside the echo-guard window, the trigger marks
+    the NEXT reply as suppressed (mark_next_reply_suppressed). DuplexAudioOut
+    skips playback of that reply with a named self_echo_guard drop. The
+    suppression is consumed by exactly one reply cycle.
+    """
+
+    def test_suppressed_turn_reply_not_played_named_drop(self):
+        # Transcription inside the echo window -> the following reply is
+        # skipped, named drop recorded, no speaker call.
+        guard = EchoGuard(cooldown_s=1.5, clock=lambda: 0.0)
+        guard.mark_playback_started()  # inside the window
+        voice_out = RecordingVoiceOut()
+        du = DuplexAudioOut(voice_out, echo_guard=guard, clock=lambda: 0.0)
+        du.mark_next_reply_suppressed()  # trigger does this on suppressed transcript
+
+        du.on_event(ev(RESPONSE_CREATED))
+        du.on_event(ev(RESPONSE_AUDIO_DELTA, {"delta": base64.b64encode(b"\x01\x02").decode()}))
+        du.on_event(ev(RESPONSE_DONE))
+
+        self.assertEqual(voice_out.calls, [])  # nothing played
+        self.assertEqual(du.last_outcome, SELF_ECHO_GUARD)
+        self.assertEqual(du.failures[-1]["name"], SELF_ECHO_GUARD)
+        # Suppression consumed by exactly one reply.
+        self.assertFalse(du._suppress_next_reply)
+
+    def test_unsuppressed_turn_reply_plays(self):
+        # Transcription outside the echo window -> reply plays normally.
+        guard = EchoGuard(cooldown_s=1.5, clock=lambda: 0.0)
+        voice_out = RecordingVoiceOut()
+        du = DuplexAudioOut(voice_out, echo_guard=guard, clock=lambda: 0.0)
+        # No mark_next_reply_suppressed() call.
+
+        du.on_event(ev(RESPONSE_CREATED))
+        pcm = b"\x01\x02"
+        du.on_event(ev(RESPONSE_AUDIO_DELTA, {"delta": base64.b64encode(pcm).decode()}))
+        du.on_event(ev(RESPONSE_DONE))
+
+        self.assertEqual(len(voice_out.calls), 1)
+        self.assertEqual(voice_out.calls[0][0], pcm)
+        self.assertEqual(du.last_outcome, "ok")
+
+    def test_suppression_consumed_once_next_turn_plays(self):
+        # Suppression is consumed by exactly one reply cycle; the next turn
+        # plays normally.
+        guard = EchoGuard(cooldown_s=1.5, clock=lambda: 0.0)
+        guard.mark_playback_started()  # inside the window
+        voice_out = RecordingVoiceOut()
+        du = DuplexAudioOut(voice_out, echo_guard=guard, clock=lambda: 0.0)
+
+        # First reply: suppressed turn -> skipped.
+        du.mark_next_reply_suppressed()
+        du.on_event(ev(RESPONSE_CREATED))
+        du.on_event(ev(RESPONSE_DONE))
+        self.assertEqual(voice_out.calls, [])
+        self.assertEqual(du.last_outcome, SELF_ECHO_GUARD)
+        self.assertFalse(du._suppress_next_reply)  # consumed
+
+        # Second reply: not suppressed -> plays.
+        du.on_event(ev(RESPONSE_CREATED))
+        pcm = b"\x01\x02"
+        du.on_event(ev(RESPONSE_AUDIO_DELTA, {"delta": base64.b64encode(pcm).decode()}))
+        du.on_event(ev(RESPONSE_DONE))
+        self.assertEqual(len(voice_out.calls), 1)
+        self.assertEqual(voice_out.calls[0][0], pcm)
+        self.assertEqual(du.last_outcome, "ok")
+
+
 if __name__ == "__main__":
     unittest.main()

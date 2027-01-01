@@ -116,6 +116,7 @@ class SpeechTrigger:
         clock: Callable[[], float] = time.monotonic,
         max_outcomes: int = MAX_OUTCOMES,
         echo_guard: EchoGuard | None = None,
+        duplex_out: Any = None,
     ) -> None:
         self._event_source = event_source
         self._proposer = proposer
@@ -131,6 +132,7 @@ class SpeechTrigger:
         self._last_proposal_path: str | None = None
         self._last_move: str | None = None
         self._echo_guard = echo_guard
+        self._duplex_out = duplex_out
         self.proposals_written = 0
         self._counts = {
             "ok": 0,
@@ -179,7 +181,13 @@ class SpeechTrigger:
         # write — and is recorded as the named suppression self_echo_guard.
         # The mic stream itself keeps flowing (producer never stopped).
         if self._echo_guard is not None and self._echo_guard.is_suppressed():
+            # Echoed turn: record the named suppression and mark the NEXT
+            # reply (response.created/response.done cycle) for playback skip.
+            # DuplexAudioOut consumes this flag on response.created so the
+            # robot never speaks its own echoed voice.
             self._record(SELF_ECHO_GUARD, text, None)
+            if self._duplex_out is not None:
+                self._duplex_out.mark_next_reply_suppressed()
             return
         state = text[:MAX_CONTEXT]
         questions = dict(DEFAULT_QUESTIONS)

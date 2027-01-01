@@ -114,6 +114,18 @@ class DuplexAudioOut:
         self.last_reply_latency_s: float | None = None
         self.last_outcome: str | None = None
         self.failures: list[dict[str, Any]] = []
+        #: Turn-level echo suppression: set by the trigger when a transcription
+        #: lands inside the echo-guard window; consumed by the next
+        #: response.created to skip that reply's playback.
+        self._suppress_next_reply: bool = False
+
+    # -- public control -----------------------------------------------------
+
+    def mark_next_reply_suppressed(self) -> None:
+        """Mark the next reply (response.created/response.done cycle) as
+        suppressed: its playback will be skipped with a named self_echo_guard
+        drop. Consumed by exactly one reply cycle."""
+        self._suppress_next_reply = True
 
     # -- event pump ---------------------------------------------------------
 
@@ -123,6 +135,11 @@ class DuplexAudioOut:
         payload = _event_payload(event)
 
         if etype == RESPONSE_CREATED:
+            if self._suppress_next_reply:
+                # The trigger flagged this turn as an echo: skip playback.
+                self._suppress_next_reply = False
+                self._record(SELF_ECHO_GUARD, "echoed turn: reply playback skipped")
+                return
             self._start_reply()
             return
         if not self._receiving:

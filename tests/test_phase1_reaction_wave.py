@@ -181,6 +181,22 @@ class TestReactionStatusBlock(unittest.TestCase):
         block = _reaction_block(None, None, None)
         self.assertEqual(block, _disabled_reaction_block())
 
+    def test_reaction_block_inner_lambdas_return_none_is_disabled(self):
+        # Finding 6 regression test: the run() wiring passes inner lambdas
+        # that return None when the feature is OFF (executor/duplex_out/
+        # echo_guard are all None). _reaction_block must coerce None returns
+        # and surface the disabled block — not AttributeError (HTTP 500).
+        from reachy_mini_app.main import _reaction_block, _disabled_reaction_block
+
+        block = _reaction_block(
+            lambda: None,  # executor.snapshot() when executor is None
+            lambda: None,  # duplex_out.snapshot() when duplex_out is None
+            lambda: None,  # echo_guard.snapshot() when echo_guard is None
+        )
+        self.assertEqual(block, _disabled_reaction_block())
+        self.assertEqual(block["enabled"], False)
+        self.assertEqual(block["named_drops"], 0)
+
     def test_register_phase1_routes_adds_reaction_block(self):
         from reachy_mini_app.main import _disabled_reaction_block, register_phase1_routes
 

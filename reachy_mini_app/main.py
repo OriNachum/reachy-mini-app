@@ -252,6 +252,18 @@ def _reaction_block(
         return _disabled_reaction_block()
     es = executor_snapshot() if executor_snapshot is not None else {}
     ds = duplex_snapshot() if duplex_snapshot is not None else {}
+    echo = echo_snapshot() if echo_snapshot is not None else {}
+    # Coerce None returns: the call site passes lambdas that return None when
+    # the feature is OFF (executor/duplex_out/echo_guard are all None). Without
+    # this, es.get() / ds.get() would AttributeError on None and 500 every
+    # /phase1/status request (Finding 6).
+    es = es or {}
+    ds = ds or {}
+    echo = echo or {}
+    # All three returned empty: feature is OFF (call site used inner lambdas
+    # returning None). Surface the disabled block cleanly.
+    if not es and not ds:
+        return _disabled_reaction_block()
     named_drops = es.get("failure_count", 0) + ds.get("failure_count", 0)
     return {
         "enabled": True,
@@ -405,6 +417,7 @@ def _start_audio_wave(
     send: Callable[[bytes], None] | None = None,
     recv: Callable[[float | None], Any | None] | None = None,
     echo_guard: Any = None,
+    duplex_out: Any = None,
 ):
     """Start the mic-capture producer + speech trigger when audio_in is ON.
 
@@ -427,6 +440,12 @@ def _start_audio_wave(
     ``echo_guard`` is optional: when provided (from the reaction wave), the
     trigger checks ``is_suppressed()`` before initiating any reaction, so the
     robot never reacts to its own echoed voice (aec_mode: none).
+
+    ``duplex_out`` is optional: when provided (from the reaction wave), the
+    trigger calls ``mark_next_reply_suppressed()`` on it when a transcription
+    lands inside the echo-guard window, so DuplexAudioOut skips playback of
+    the reply generated from the robot's own echoed voice — breaking the
+    self-conversation loop (aec_mode: none).
 
     ``media_acquired``/``base_url`` are the SessionFlow's acquired-ledger and
     flow base_url (wave 2): the recovery supervisor releases/re-acquires daemon
@@ -489,6 +508,7 @@ def _start_audio_wave(
         event_source=recv,
         proposer=proposer,
         echo_guard=echo_guard,
+        duplex_out=duplex_out,
     )
     trigger.start()
     return producer, trigger, mode, None
@@ -684,6 +704,7 @@ class ReachyMiniApp(ReachyMiniApp):
             send=send,
             recv=recv,
             echo_guard=echo_guard,
+            duplex_out=duplex_out,
         )
         pipeline = register_phase1_routes(
             self.settings_app,
