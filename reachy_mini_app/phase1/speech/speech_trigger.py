@@ -27,6 +27,7 @@ import threading
 import time
 from typing import Any, Callable, Mapping, Protocol
 
+from reachy_mini_app.phase1.speech.echo_guard import EchoGuard
 from reachy_mini_app.phase1.spool.proposer import ProposerDropError
 
 LOG = logging.getLogger(__name__)
@@ -70,6 +71,9 @@ MOVE_SKIP_FRAGMENT = "move_skipped_fragment"
 # Moves fire only on transcripts at least this long; shorter fragments are a
 # named drop and no move is proposed/executed.
 MIN_TRANSCRIPT_CHARS = 6
+#: Named suppression: a transcription landing inside the echo-guard window
+#: (playback + cooldown) initiates no reaction and is recorded as this.
+SELF_ECHO_GUARD = "self_echo_guard"
 TRANSCRIPTION_COMPLETED = "conversation.item.input_audio_transcription.completed"
 
 
@@ -111,6 +115,7 @@ class SpeechTrigger:
         proposer: Proposer,
         clock: Callable[[], float] = time.monotonic,
         max_outcomes: int = MAX_OUTCOMES,
+        echo_guard: EchoGuard | None = None,
     ) -> None:
         self._event_source = event_source
         self._proposer = proposer
@@ -125,6 +130,7 @@ class SpeechTrigger:
         self._last_transcript: str | None = None
         self._last_proposal_path: str | None = None
         self._last_move: str | None = None
+        self._echo_guard = echo_guard
         self.proposals_written = 0
         self._counts = {
             "ok": 0,
@@ -132,6 +138,7 @@ class SpeechTrigger:
             PROPOSER_DROP: 0,
             WRITE_FAILURE: 0,
             MOVE_SKIP_FRAGMENT: 0,
+            SELF_ECHO_GUARD: 0,
         }
 
     # -- lifecycle ----------------------------------------------------------
@@ -165,6 +172,14 @@ class SpeechTrigger:
         text = str(payload.get("text", ""))
         if not text:
             self._record(EMPTY_TRANSCRIPT, None, None)
+            return
+        # Echo guard (component 3, mandatory: aec_mode == none). A
+        # transcription landing inside the echo-guard window (reply playback +
+        # cooldown) initiates NO reaction — no move, no new speak, no spool
+        # write — and is recorded as the named suppression self_echo_guard.
+        # The mic stream itself keeps flowing (producer never stopped).
+        if self._echo_guard is not None and self._echo_guard.is_suppressed():
+            self._record(SELF_ECHO_GUARD, text, None)
             return
         state = text[:MAX_CONTEXT]
         questions = dict(DEFAULT_QUESTIONS)
@@ -246,6 +261,10 @@ class SpeechTrigger:
                 self._counts[MOVE_SKIP_FRAGMENT] += 1
                 self._last_failure = MOVE_SKIP_FRAGMENT
                 self._last_move = None
+            elif outcome_name == SELF_ECHO_GUARD:
+                self._counts[SELF_ECHO_GUARD] += 1
+                self._last_failure = SELF_ECHO_GUARD
+                self._last_move = None
             elif outcome_name == PROPOSER_DROP:
                 self._counts[PROPOSER_DROP] += 1
                 self._last_failure = failure or PROPOSER_DROP
@@ -293,6 +312,7 @@ __all__ = [
     "MOVE_SKIP_FRAGMENT",
     "PROPOSER_DROP",
     "REACTION_MOVE_LABELS",
+    "SELF_ECHO_GUARD",
     "TRANSCRIPTION_COMPLETED",
     "WRITE_FAILURE",
     "EventSource",

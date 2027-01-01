@@ -138,41 +138,48 @@ class TestReactionStatusBlock(unittest.TestCase):
             block,
             {
                 "enabled": False,
+                "last_reply_text": None,
+                "last_reply_latency_s": None,
                 "last_move": None,
                 "last_outcome": None,
-                "idle_running": False,
-                "failure_count": 0,
+                "last_reaction_ts": None,
+                "named_drops": 0,
             },
         )
 
     def test_reaction_block_from_snapshot(self):
         from reachy_mini_app.main import _reaction_block
 
-        snapshot = mock.MagicMock()
-        snapshot.return_value = {
+        executor_snap = mock.MagicMock()
+        executor_snap.return_value = {
             "last_move": "nod",
             "last_outcome": "ok",
-            "idle_running": True,
             "failure_count": 0,
         }
-        block = _reaction_block(snapshot)
+        duplex_snap = mock.MagicMock()
+        duplex_snap.return_value = {
+            "last_reply_text": "shalom",
+            "last_reply_latency_s": 2.9,
+            "last_outcome": "ok",
+            "failure_count": 0,
+        }
+        echo_snap = mock.MagicMock()
+        echo_snap.return_value = {"suppressed": False, "playing": False}
+
+        block = _reaction_block(executor_snap, duplex_snap, echo_snap)
         self.assertEqual(block["enabled"], True)
+        self.assertEqual(block["last_reply_text"], "shalom")
+        self.assertEqual(block["last_reply_latency_s"], 2.9)
         self.assertEqual(block["last_move"], "nod")
         self.assertEqual(block["last_outcome"], "ok")
-        self.assertEqual(block["idle_running"], True)
-        self.assertEqual(block["failure_count"], 0)
+        self.assertIsNotNone(block["last_reaction_ts"])
+        self.assertEqual(block["named_drops"], 0)
 
     def test_reaction_block_none_snapshot_is_disabled(self):
-        from reachy_mini_app.main import _reaction_block
+        from reachy_mini_app.main import _reaction_block, _disabled_reaction_block
 
-        block = _reaction_block(None)
-        self.assertEqual(block, _disabled_reaction_block() if False else {
-            "enabled": False,
-            "last_move": None,
-            "last_outcome": None,
-            "idle_running": False,
-            "failure_count": 0,
-        })
+        block = _reaction_block(None, None, None)
+        self.assertEqual(block, _disabled_reaction_block())
 
     def test_register_phase1_routes_adds_reaction_block(self):
         from reachy_mini_app.main import _disabled_reaction_block, register_phase1_routes
@@ -192,7 +199,7 @@ class TestReactionStatusBlock(unittest.TestCase):
             cfg,
             pipeline_factory=lambda cfg: FakePipeline(),
             features=resolve_features({}),
-            reaction_snapshot=lambda: None,
+            reaction_snapshot=lambda: _disabled_reaction_block(),
         )
         handler = app.routes[("GET", "/phase1/status")]
         response = handler()

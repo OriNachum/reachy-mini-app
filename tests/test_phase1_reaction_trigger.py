@@ -18,11 +18,14 @@ from reachy_mini_app.phase1.speech.speech_trigger import (
     MOVE_QUESTION,
     MOVE_SKIP_FRAGMENT,
     REACTION_MOVE_LABELS,
+    SELF_ECHO_GUARD,
     TRANSCRIPTION_COMPLETED,
     SpeechTrigger,
 )
 
 from test_phase1_audio import FakeEventSource, FakeProposer  # noqa: E402
+
+from reachy_mini_app.phase1.speech.echo_guard import EchoGuard  # noqa: E402
 
 # Motion executor vocabulary (imported only in the test, never by speech_trigger).
 from reachy_mini_app.phase1.motion.executor import MOVE_VOCABULARY  # noqa: E402
@@ -131,6 +134,48 @@ class TestMoveChoiceAndFragmentGate(unittest.TestCase):
         self.assertEqual(snap["last_outcome"], "proposer_drop")
         self.assertIsNone(snap["last_move"])
         self.assertEqual(proposer.write_calls, [])  # no write on decision failure
+
+
+class TestEchoGuardSuppression(unittest.TestCase):
+    """Component 3: transcript inside the echo-guard window initiates NO
+    reaction (no move, no speak, no spool write) and is recorded as
+    self_echo_guard. The mic stream keeps flowing (producer never stopped)."""
+
+    def _trigger(self, suppressed: bool):
+        guard = EchoGuard(cooldown_s=1.5, clock=lambda: 0.0)
+        if suppressed:
+            guard.mark_playback_started()  # inside the window
+        decision = {
+            "answers": {
+                "acknowledge": {"type": "choice", "choice": "yes"},
+                MOVE_QUESTION: {"type": "choice", "choice": "nod"},
+            }
+        }
+        proposer = FakeProposer(decision=decision)
+        trigger = SpeechTrigger(
+            event_source=FakeEventSource([_transcript_event("hello robot")]),
+            proposer=proposer,
+            echo_guard=guard,
+        )
+        return trigger, guard
+
+    def test_transcript_inside_window_named_suppression_no_move(self):
+        trigger, guard = self._trigger(suppressed=True)
+        trigger._tick()
+        snap = trigger.snapshot()
+        self.assertEqual(snap["last_outcome"], SELF_ECHO_GUARD)
+        self.assertIsNone(snap["last_move"])
+        # No proposal written: no reaction initiated from echoed voice.
+        self.assertEqual(trigger.proposals_written, 0)
+        self.assertEqual(guard.snapshot()["suppressed"], True)
+
+    def test_transcript_after_window_reaction_proceeds(self):
+        trigger, guard = self._trigger(suppressed=False)
+        trigger._tick()
+        snap = trigger.snapshot()
+        self.assertEqual(snap["last_outcome"], "ok")
+        self.assertEqual(snap["last_move"], "nod")
+        self.assertEqual(trigger.proposals_written, 1)
 
 
 if __name__ == "__main__":

@@ -215,27 +215,52 @@ def _disabled_audio_block() -> dict[str, Any]:
 
 
 def _disabled_reaction_block() -> dict[str, Any]:
-    """Reaction status block when the feature is off / not started."""
+    """Reaction status block when the feature is off / not started.
+
+    Shape per brief §6: {enabled, last_reply_text, last_reply_latency_s,
+    last_move, last_outcome, last_reaction_ts, named_drops}. last_transcript
+    deliberately lives in the audio block (wave 2.7) and is NOT duplicated
+    here.
+    """
     return {
         "enabled": False,
+        "last_reply_text": None,
+        "last_reply_latency_s": None,
         "last_move": None,
         "last_outcome": None,
-        "idle_running": False,
-        "failure_count": 0,
+        "last_reaction_ts": None,
+        "named_drops": 0,
     }
 
 
-def _reaction_block(snapshot) -> dict[str, Any]:
-    """Build the /phase1/status "reaction" block from a snapshot (or None)."""
-    if snapshot is None:
+def _reaction_block(
+    executor_snapshot: Callable[[], dict[str, Any] | None] | None,
+    duplex_snapshot: Callable[[], dict[str, Any] | None] | None,
+    echo_snapshot: Callable[[], dict[str, Any] | None] | None,
+    clock: Callable[[], float] = time.monotonic,
+) -> dict[str, Any]:
+    """Build the /phase1/status "reaction" block from the component snapshots.
+
+    Combines the MotionExecutor (last_move, last_outcome, named drops) and
+    the DuplexAudioOut (last_reply_text, last_reply_latency_s, named drops)
+    into the brief §6 shape:
+    {enabled, last_reply_text, last_reply_latency_s, last_move, last_outcome,
+    last_reaction_ts, named_drops}.
+    last_transcript stays in the audio block (wave 2.7) and is not repeated.
+    """
+    if executor_snapshot is None and duplex_snapshot is None:
         return _disabled_reaction_block()
-    snap = snapshot()
+    es = executor_snapshot() if executor_snapshot is not None else {}
+    ds = duplex_snapshot() if duplex_snapshot is not None else {}
+    named_drops = es.get("failure_count", 0) + ds.get("failure_count", 0)
     return {
         "enabled": True,
-        "last_move": snap.get("last_move"),
-        "last_outcome": snap.get("last_outcome"),
-        "idle_running": snap.get("idle_running", False),
-        "failure_count": snap.get("failure_count", 0),
+        "last_reply_text": ds.get("last_reply_text"),
+        "last_reply_latency_s": ds.get("last_reply_latency_s"),
+        "last_move": es.get("last_move"),
+        "last_outcome": es.get("last_outcome") or ds.get("last_outcome"),
+        "last_reaction_ts": clock(),
+        "named_drops": named_drops,
     }
 
 
@@ -283,8 +308,8 @@ def _start_reaction_wave(
     transport = DaemonMotionTransport(daemon_url)
     executor = MotionExecutor(transport)
     voice_out = VoiceOut(phase1_cfg, daemon_url=daemon_url)
-    duplex_out = DuplexAudioOut(voice_out)
     echo_guard = EchoGuard()
+    duplex_out = DuplexAudioOut(voice_out, echo_guard=echo_guard)
     executor.start_idle()
     return executor, voice_out, duplex_out, echo_guard
 
@@ -379,6 +404,7 @@ def _start_audio_wave(
     base_url: str | None = None,
     send: Callable[[bytes], None] | None = None,
     recv: Callable[[float | None], Any | None] | None = None,
+    echo_guard: Any = None,
 ):
     """Start the mic-capture producer + speech trigger when audio_in is ON.
 
@@ -397,6 +423,10 @@ def _start_audio_wave(
     ``send``/``recv`` are optional: when both are provided (e.g. shared with
     the reaction wave's duplex client) they are used as-is; otherwise a new
     shared pair is built via ``_shared_realtime``.
+
+    ``echo_guard`` is optional: when provided (from the reaction wave), the
+    trigger checks ``is_suppressed()`` before initiating any reaction, so the
+    robot never reacts to its own echoed voice (aec_mode: none).
 
     ``media_acquired``/``base_url`` are the SessionFlow's acquired-ledger and
     flow base_url (wave 2): the recovery supervisor releases/re-acquires daemon
@@ -458,6 +488,7 @@ def _start_audio_wave(
     trigger = SpeechTrigger(
         event_source=recv,
         proposer=proposer,
+        echo_guard=echo_guard,
     )
     trigger.start()
     return producer, trigger, mode, None
@@ -652,6 +683,7 @@ class ReachyMiniApp(ReachyMiniApp):
             base_url=getattr(self, "_phase1_base_url", None),
             send=send,
             recv=recv,
+            echo_guard=echo_guard,
         )
         pipeline = register_phase1_routes(
             self.settings_app,
@@ -661,7 +693,11 @@ class ReachyMiniApp(ReachyMiniApp):
             audio_snapshot=lambda: _audio_block(
                 audio_producer, audio_trigger, audio_mic_source, audio_failure
             ),
-            reaction_snapshot=lambda: executor.snapshot() if executor is not None else None,
+            reaction_snapshot=lambda: _reaction_block(
+                lambda: executor.snapshot() if executor is not None else None,
+                lambda: duplex_out.snapshot() if duplex_out is not None else None,
+                lambda: echo_guard.snapshot() if echo_guard is not None else None,
+            ),
         )
 
         # Enable motors BEFORE commanding targets: enable_motors() pins all

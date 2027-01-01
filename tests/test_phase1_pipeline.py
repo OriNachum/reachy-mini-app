@@ -310,10 +310,12 @@ class TestPhase1Routes(unittest.TestCase):
             body["reaction"],
             {
                 "enabled": False,
+                "last_reply_text": None,
+                "last_reply_latency_s": None,
                 "last_move": None,
                 "last_outcome": None,
-                "idle_running": False,
-                "failure_count": 0,
+                "last_reaction_ts": None,
+                "named_drops": 0,
             },
         )
         self.assertEqual(client.post("/phase1/mute").json(), {"phase1": "not configured"})

@@ -13,11 +13,13 @@ import base64
 import io
 import unittest
 import wave
+from unittest import mock
 
 from reachy_mini_app.phase1.speech.duplex_out import (
     CAP_BYTES,
     DUPLEX_BUFFER_CAP,
     DUPLEX_PLAYBACK_FAILED,
+    PCM16_MONO_24K_BYTES_PER_SEC,
     RESPONSE_AUDIO_DELTA,
     RESPONSE_CREATED,
     RESPONSE_DONE,
@@ -202,6 +204,51 @@ class TestEchoGuard(unittest.TestCase):
         self.assertEqual(snap["suppressed"], False)
         self.assertEqual(snap["cooldown_s"], DEFAULT_ECHO_COOLDOWN_S)
         self.assertEqual(SELF_ECHO_GUARD, "self_echo_guard")
+
+
+class TestDuplexEchoGuardWiring(unittest.TestCase):
+    """DuplexAudioOut notifies the EchoGuard on playback start; suppression
+    window is duration-based (PCM bytes / 48000 bytes/sec + cooldown)."""
+
+    def test_play_notifies_guard_started(self):
+        clock = [0.0]
+        guard = EchoGuard(cooldown_s=1.5, clock=lambda: clock[0])
+        voice_out = RecordingVoiceOut()
+        du = DuplexAudioOut(voice_out, echo_guard=guard, clock=lambda: clock[0])
+        du.on_event(ev(RESPONSE_CREATED))
+        pcm = b"\x00\x00" * 4800  # 200 ms of PCM
+        du.on_event(ev(RESPONSE_AUDIO_DELTA, {"delta": base64.b64encode(pcm).decode()}))
+        du.on_event(ev(RESPONSE_DONE))
+        self.assertTrue(guard.is_suppressed())  # playback started
+
+    def test_duration_scheduled_matches_pcm_length(self):
+        # The timer interval passed to threading.Timer must equal
+        # len(pcm) / PCM16_MONO_24K_BYTES_PER_SEC (duration_s).
+        captured = {}
+
+        class FakeTimer:
+            def __init__(self, interval, function, args=None, kwargs=None):
+                captured["interval"] = interval
+                captured["function"] = function
+            def start(self):
+                pass
+            def cancel(self):
+                pass
+
+        with mock.patch(
+            "reachy_mini_app.phase1.speech.duplex_out.threading.Timer", FakeTimer
+        ):
+            clock = [0.0]
+            guard = EchoGuard(cooldown_s=1.5, clock=lambda: clock[0])
+            voice_out = RecordingVoiceOut()
+            du = DuplexAudioOut(voice_out, echo_guard=guard, clock=lambda: clock[0])
+            du.on_event(ev(RESPONSE_CREATED))
+            pcm = b"\x00\x00" * 144000  # 3 s of PCM
+            du.on_event(ev(RESPONSE_AUDIO_DELTA, {"delta": base64.b64encode(pcm).decode()}))
+            du.on_event(ev(RESPONSE_DONE))
+            expected_interval = len(pcm) / PCM16_MONO_24K_BYTES_PER_SEC  # 3.0
+            self.assertAlmostEqual(captured["interval"], expected_interval, places=6)
+            self.assertEqual(captured["function"].__func__, EchoGuard.mark_playback_ended)
 
 
 if __name__ == "__main__":

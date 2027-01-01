@@ -17,8 +17,11 @@ from __future__ import annotations
 
 import base64
 import logging
+import threading
 import time
 from typing import Any, Callable, Mapping, Protocol
+
+from reachy_mini_app.phase1.speech.echo_guard import EchoGuard
 
 log = logging.getLogger(__name__)
 
@@ -26,6 +29,9 @@ log = logging.getLogger(__name__)
 #: Excess is a named drop (the reply is not played).
 CAP_SECONDS = 60.0
 CAP_BYTES = int(CAP_SECONDS * 24000 * 2)  # 24 kHz x 2 bytes x 60 s
+
+#: PCM16 mono at 24 kHz = 2 bytes/sample * 24000 samples/sec = 48000 bytes/sec.
+PCM16_MONO_24K_BYTES_PER_SEC = 24000 * 2
 
 RESPONSE_CREATED = "response.created"
 RESPONSE_TEXT_DONE = "response.text.done"
@@ -35,6 +41,9 @@ RESPONSE_DONE = "response.done"
 #: Named drops (never silent, never retried).
 DUPLEX_BUFFER_CAP = "duplex_buffer_cap"
 DUPLEX_PLAYBACK_FAILED = "duplex_playback_failed"
+
+#: Named suppression surfaced in the status block (echo guard).
+SELF_ECHO_GUARD = "self_echo_guard"
 
 
 class DuplexEventSource(Protocol):
@@ -90,6 +99,7 @@ class DuplexAudioOut:
         voice_out: VoiceOutLike,
         cap_seconds: float = CAP_SECONDS,
         clock: Callable[[], float] = time.monotonic,
+        echo_guard: EchoGuard | None = None,
     ) -> None:
         self._voice_out = voice_out
         self._cap_bytes = int(float(cap_seconds) * 24000 * 2)
@@ -98,6 +108,7 @@ class DuplexAudioOut:
         self._receiving = False
         self._reply_text = ""
         self._reply_t0: float | None = None
+        self._echo_guard = echo_guard
 
         self.last_reply_text: str | None = None
         self.last_reply_latency_s: float | None = None
@@ -179,6 +190,19 @@ class DuplexAudioOut:
         self.last_reply_latency_s = self._clock() - t0
         self.last_outcome = "ok"
         log.info("duplex reply played: %d bytes, text=%r", len(pcm), self.last_reply_text)
+        # Notify the echo guard: playback starts now and runs for the
+        # buffered PCM duration (24 kHz mono PCM16 = 48000 bytes/sec).
+        # The daemon's play_sound returns 200 on ACCEPT, so suppression must
+        # be duration-based: playing for duration_s, then cooldown_s after.
+        if self._echo_guard is not None and pcm:
+            duration_s = len(pcm) / PCM16_MONO_24K_BYTES_PER_SEC
+            self._echo_guard.mark_playback_started()
+            timer = threading.Timer(
+                duration_s,
+                self._echo_guard.mark_playback_ended,
+            )
+            timer.daemon = True
+            timer.start()
 
     def _record(self, name: str, detail: str = "") -> None:
         self.failures.append({"name": name, "detail": detail, "at_monotonic": self._clock()})
@@ -203,10 +227,12 @@ __all__ = [
     "CAP_BYTES",
     "DUPLEX_BUFFER_CAP",
     "DUPLEX_PLAYBACK_FAILED",
+    "PCM16_MONO_24K_BYTES_PER_SEC",
     "RESPONSE_AUDIO_DELTA",
     "RESPONSE_CREATED",
     "RESPONSE_DONE",
     "RESPONSE_TEXT_DONE",
+    "SELF_ECHO_GUARD",
     "DuplexAudioOut",
     "DuplexEventSource",
     "VoiceOutLike",
